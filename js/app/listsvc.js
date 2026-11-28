@@ -75,7 +75,34 @@ export function checkEquivalence(fromProductIdOrGeneric, toProductId) {
 }
 
 /**
- * CU-04 paso 5: sustituye la marca del ítem (por genérico) como nueva versión de la lista.
+ * CU-04 paso 5: aplica cada cambio aprobado como sustitución de marca (validando la equivalencia)
+ * y guarda la lista como UNA nueva versión. changes: [{ generic, toProductId }].
+ * Devuelve { list, applied: [{ generic, fromProductId, toProductId }], rejected: [{ generic, error }] }.
+ */
+export async function substituteBrands(listId, changes) {
+  const list = getList(listId);
+  const items = currentItems(list).map((i) => ({ ...i }));
+  const applied = [];
+  const rejected = [];
+  for (const c of changes) {
+    const it = items.find((i) => i.generic === c.generic);
+    const err = !it ? 'El ítem ya no está en la lista' : checkEquivalence(it.productId || it.generic, c.toProductId);
+    if (err) {
+      rejected.push({ generic: c.generic, error: err });
+      continue;
+    }
+    applied.push({ generic: c.generic, fromProductId: it.productId, toProductId: c.toProductId });
+    it.productId = c.toProductId;
+  }
+  if (applied.length) {
+    const detail = applied.map((a) => `${Cat.product(a.toProductId).genericName}: ${a.fromProductId ? Cat.product(a.fromProductId).brand : 'cualquier marca'} → ${Cat.product(a.toProductId).brand}`).join('; ');
+    await saveVersion(listId, currentVersion(list).name, items, `Cambio de marca (optimización de marcas): ${detail}`);
+  }
+  return { list, applied, rejected };
+}
+
+/**
+ * Sustituye la marca de un ítem (por genérico) como nueva versión de la lista.
  * Devuelve { list, fromProductId, toProductId, saving }.
  */
 export async function substituteBrand(listId, generic, toProductId, origin = 'manual') {

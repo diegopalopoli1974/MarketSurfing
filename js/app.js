@@ -164,7 +164,15 @@ async function enterApp() {
   document.body.classList.add('in-app');
   await route();
   // tareas en segundo plano tras el ingreso
-  autoSyncIfDue().catch(() => {});
+  // CU-08: el Planificador de tareas sincroniza una vez por día; el Administrador recibe el resultado (E-1: fuente desactualizada)
+  autoSyncIfDue()
+    .then((res) => {
+      if (!res || !isAdmin()) return;
+      const bad = res.filter((r) => !r.ok);
+      if (bad.length) bad.forEach((r) => toast(`Sincronización automática: ${r.source} quedó desactualizada (lote en cuarentena). ${r.error}`, 'error', 8000));
+      else toast(`Sincronización automática completada: ${res.reduce((a, r) => a + (r.changed || 0), 0)} precio(s) actualizados`, 'info', 4000);
+    })
+    .catch(() => {});
 }
 
 onLock((reason) => {

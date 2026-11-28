@@ -160,7 +160,15 @@ function editor(listId, rerender) {
       return true;
     }
     try {
-      const savedList = await L.saveVersion(currentId, nameInput.value, draft, list || currentId ? 'Edición' : 'Creación');
+      // Paso 5: motivo de la versión (creación, edición o cambio de marca)
+      let note = 'Creación';
+      if (currentId) {
+        const prev = L.currentItems(L.getList(currentId));
+        const sameShape = L.currentVersion(L.getList(currentId)).name === nameInput.value.trim() && prev.length === draft.length && prev.every((p, i) => p.generic === draft[i].generic && p.qty === draft[i].qty);
+        const brandChanges = sameShape ? draft.filter((d, i) => (d.productId || null) !== (prev[i].productId || null)) : [];
+        note = brandChanges.length ? `Cambio de marca: ${brandChanges.map((d) => L.itemLabel(d)).join(', ')}` : 'Edición';
+      }
+      const savedList = await L.saveVersion(currentId, nameInput.value, draft, note);
       currentId = savedList.id;
       saved = snap();
       markDirty();
@@ -235,7 +243,7 @@ function versionsCard(list, rerender, isDirty) {
           ? h('button', { class: 'btn btn-ghost btn-sm', 'data-tip': 'Crea una nueva versión con el contenido de esta (A-3)', onclick: async () => {
               if (isDirty() && !(await confirmDialog('Restaurar versión', 'Tenés cambios sin guardar que se van a perder. ¿Restaurar igual?', { ok: 'Restaurar' }))) return;
               setLeaveGuard(null);
-              await L.saveVersion(list.id, v.name, v.items, `Restaurada desde v${v.v}`);
+              await L.saveVersion(list.id, v.name, v.items, `Restauración de la versión ${v.v}`);
               toast('Versión restaurada como nueva versión', 'ok');
               rerender();
             } }, icon('undo', { size: 16 }), 'Restaurar')

@@ -71,10 +71,17 @@ export async function render({ query, rerender }) {
           'ul',
           { class: 'cards' },
           accounts.map((a) => {
-            const sel = h('select', { class: 'input', 'aria-label': `Rol de ${a.displayName}`, disabled: a.role === 'admin', 'data-tip': a.role === 'admin' ? 'El Administrador tiene todos los permisos' : 'Cambia el nivel de Colaborador de esta cuenta' }, COLLAB_NAMES.map((n, i) => h('option', { value: i, selected: (a.role === 'admin' ? 2 : a.collab) === i }, n)));
+            const current = a.role === 'admin' ? 'admin' : String(a.collab || 0);
+            const sel = h('select', { class: 'input', 'aria-label': `Rol de ${a.displayName}`, 'data-tip': a.role === 'admin' ? 'El rol del Administrador no puede modificarse' : 'Cambia el nivel de Colaborador de esta cuenta' }, a.role === 'admin' ? h('option', { value: 'admin', selected: true }, 'Administrador') : null, COLLAB_NAMES.map((n, i) => h('option', { value: String(i), selected: current === String(i) }, n)));
             sel.addEventListener('change', async () => {
+              // Paso 3: la cuenta elegida no puede ser la del Administrador (E-1)
+              if (a.role === 'admin') {
+                sel.value = current;
+                toast('El rol del Administrador no puede modificarse', 'error', 5000);
+                return;
+              }
               await Auth.setCollab(a.id, Number(sel.value));
-              toast(`${a.displayName}: ${COLLAB_NAMES[Number(sel.value)]}`, 'ok');
+              toast(`Nivel registrado: ${a.displayName} ahora es ${COLLAB_NAMES[Number(sel.value)]}`, 'ok'); // paso 4
             });
             return h('li', { class: 'row space ex-row' }, h('span', {}, h('strong', {}, a.displayName), h('small', { class: 'block muted' }, `@${a.username}${a.role === 'admin' ? ' · Administrador' : ''}`)), sel);
           })

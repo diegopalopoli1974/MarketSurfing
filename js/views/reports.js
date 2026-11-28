@@ -52,7 +52,8 @@ export async function render() {
     try {
       point = await loc.resolve(); // pasos 2-3 (A-1 zona manual)
     } catch (e) {
-      clear(out).append(h('div', { class: 'card error' }, e.message));
+      // E-1: ubicación no válida; vuelve al paso 1 (definir el reporte)
+      clear(out).append(h('div', { class: 'card error', role: 'alert' }, h('strong', {}, 'Ubicación no válida'), h('p', {}, `${e.message} Volvé a definir el reporte.`), steps('CU-09 · E-1')));
       return;
     }
     let zone = Cat.stores().filter((s) => distanceKm(point, s) <= st.radiusKm);
@@ -248,6 +249,6 @@ export async function render() {
     pageHeader('Reportes de mercado', { subtitle: 'Índices por marca, variación por rubro, promociones por zona y tus compras', help: HELP.reports }),
     card(typeSeg, genField, field('Período', period), zoneBox, h('button', { class: 'btn btn-primary btn-block', onclick: go }, icon('chart'), 'Ver reporte')),
     out,
-    steps('CU-09 · pasos 1–6 · A-1 · A-2 · A-3')
+    steps('CU-09 · pasos 1–6 · A-1 · A-2 · A-3 · E-1')
   );
 }

@@ -190,7 +190,8 @@ function storeForm(afterSave) {
       clear(results);
       for (const x of r) results.append(h('li', {}, h('button', { type: 'button', class: 'pick-item', onclick: () => setPoint(x, x.name) }, icon('pin', { size: 18 }), h('span', {}, x.name))));
     } catch (e) {
-      clear(results).append(h('li', { class: 'form-error pad' }, e.message));
+      // E-2: dirección no encontrada → corregirla o ubicar el comercio con el GPS estando en el local
+      clear(results).append(h('li', { class: 'form-error pad' }, `${e.message} También podés ubicarlo con «Estoy en el local».`, steps('CU-10 · E-2')));
     }
   };
   addr.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), geocode()));

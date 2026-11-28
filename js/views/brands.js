@@ -113,19 +113,15 @@ export function openBrandOptimizer({ list, items, ctx, reference }) {
           h('button', { class: 'btn btn-primary', onclick: async () => {
             const approved = r.proposal.filter((_, i) => checks[i].checked);
             if (!approved.length) return (toast('La lista queda sin cambios', 'info'), m.close()); // A-2
-            // Paso 5: aplica cada cambio aprobado como sustitución de marca (nueva versión de la lista)
-            let saved = 0;
-            for (const row of approved) {
-              try {
-                await L.substituteBrand(list.id, row.item.generic, row.to.id, 'CU-04');
-                saved += row.saving;
-              } catch (e) {
-                toast(e.message, 'error');
-              }
-            }
-            changed = true;
+            // Paso 5: aplica cada cambio aprobado como sustitución de marca (validando la equivalencia) y guarda UNA nueva versión de la lista
+            const res = await L.substituteBrands(list.id, approved.map((row) => ({ generic: row.item.generic, toProductId: row.to.id })));
+            res.rejected.forEach((x) => toast(x.error, 'error'));
+            const ok = new Set(res.applied.map((a) => a.generic));
+            const saved = approved.filter((row) => ok.has(row.item.generic)).reduce((a, row) => a + row.saving, 0);
+            changed = res.applied.length > 0;
+            const ver = L.currentVersion(L.getList(list.id)).v;
             // Paso 6
-            clear(body).append(h('div', { class: 'banner good' }, icon('check'), h('div', {}, h('strong', {}, `Aplicaste ${approved.length} cambio(s) de marca`), h('span', {}, `Ahorro logrado: ${money(saved)}. La búsqueda se recalcula con la lista actualizada.`))), h('div', { class: 'row end' }, h('button', { class: 'btn btn-primary', onclick: () => m.close() }, 'Ver resultados actualizados')), steps('CU-04 · pasos 5–6'));
+            clear(body).append(h('div', { class: 'banner good' }, icon('check'), h('div', {}, h('strong', {}, `Aplicaste ${res.applied.length} cambio(s) de marca`), h('span', {}, `Ahorro logrado: ${money(saved)}. La lista quedó guardada como versión ${ver} y la búsqueda se recalcula con la lista actualizada.`))), h('div', { class: 'row end' }, h('button', { class: 'btn btn-primary', onclick: () => m.close() }, 'Ver resultados actualizados')), steps('CU-04 · pasos 5–6'));
           } }, 'Aplicar seleccionados')
         ),
         steps('CU-04 · paso 4 · A-2')
