@@ -1,4 +1,4 @@
-// CU-01 Gestionar Listas de Compras: versionado, restauración, cambio de marca (A-2) y aviso de cambios sin guardar.
+// CU-01 Gestionar Listas de Compras: versionado, eliminación (A-1), restauración (A-2), cambio de marca (A-3) y aviso de cambios sin guardar (RNF-17).
 import { HELP } from '../ui/help.js';
 import { h, icon, clear } from '../ui/dom.js';
 import { pageHeader, card, empty, toast, confirmDialog, steps } from '../ui/components.js';
@@ -8,13 +8,14 @@ import * as Cat from '../data/catalog.js';
 import * as UD from '../core/userdata.js';
 import { money, tierName } from '../core/engine.js';
 import { setLeaveGuard } from '../app/nav.js';
+import { exclusionFilter } from '../core/exclusions.js';
 
 const fmtDate = (ts) => new Date(ts).toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' });
 
 export async function render({ params, query, rerender }) {
   if (params[0]) return editor(params[0] === 'nueva' ? null : params[0], rerender);
   if (query.get('nueva')) return editor(null, rerender);
-  // Paso 1: listas con versión vigente y fecha de modificación
+  // Paso 1: «Mis listas»: crear una lista o editar una existente
   const lists = L.activeLists();
   return h(
     'div',
@@ -38,7 +39,7 @@ export async function render({ params, query, rerender }) {
                   class: 'icon-btn',
                   'aria-label': `Eliminar ${v.name}`,
                   onclick: async () => {
-                    // A-1: eliminar conservando versiones
+                    // A-1: confirmar y eliminar conservando el historial de versiones
                     if (!(await confirmDialog('Eliminar lista', `¿Eliminar «${v.name}»? Se conservan sus versiones en el historial.`, { ok: 'Eliminar', danger: true }))) return;
                     await L.deleteList(l.id);
                     toast('Lista eliminada', 'ok');
@@ -61,7 +62,7 @@ function editor(listId, rerender) {
   const itemsEl = h('ul', { class: 'items' });
   const errEl = h('div', { class: 'form-error', role: 'alert' });
   const estEl = h('p', { class: 'muted small' });
-  // A-4: cambios sin guardar — se comparan el nombre y los ítems con la última versión guardada
+  // RNF-17: cambios sin guardar — se comparan el nombre y los ítems con la última versión guardada
   const snap = () => JSON.stringify({ n: nameInput.value.trim(), i: draft.map((d) => [d.generic, d.productId || null, d.qty]) });
   let saved = snap();
   const isDirty = () => snap() !== saved;
@@ -115,28 +116,33 @@ function editor(listId, rerender) {
 
   let currentId = listId;
 
-  // A-2: cambio de marca del ítem (otra marca equivalente o «cualquier marca»); queda como cambio sin guardar
+  // A-3: selector de marca del ítem: marcas equivalentes con precio registrado, sin las excluidas en el perfil, y «cualquier marca»
   const brandSelect = (it) => {
-    const brands = Cat.productsByGeneric(it.generic);
-    if (brands.length < 2 && !it.productId) return null;
+    const all = Cat.productsByGeneric(it.generic);
+    if (all.length < 2 && !it.productId) return null;
+    const ex = exclusionFilter(UD.get('profile').excluded || []);
     const sel = h(
       'select',
-      { class: 'input brand-sel', 'aria-label': `Marca de ${L.itemLabel(it)}`, 'data-tip': '«Cualquier marca» amplía la búsqueda: en cada comercio se toma la equivalente más barata', onchange: async (e) => {
+      { class: 'input brand-sel', 'aria-label': `Marca de ${L.itemLabel(it)}`, 'data-tip': '«Cualquier marca»: en cada comercio se toma la equivalente más barata (nunca una marca excluida)', onchange: async (e) => {
         const to = e.target.value || null;
         if (to) {
           const err = L.checkEquivalence(it.productId || it.generic, to);
           if (err) return toast(err, 'error');
         }
-        const [a, b] = await Promise.all([L.referencePrice(it.productId || brands[0].id), to ? L.referencePrice(to) : null]);
+        const [a, b] = await Promise.all([L.referencePrice(it.productId || all[0].id), to ? L.referencePrice(to) : null]);
         it.productId = to;
         renderItems();
         refreshEstimate();
-        markDirty();
+        markDirty(); // A-3.3: queda como cambio sin guardar
         toast(to ? `Marca cambiada a ${Cat.product(to).brand}${a != null && b != null && a !== b ? ` (${b < a ? 'ahorro' : 'costo adicional'} estimado ${money(Math.abs(a - b) * it.qty)})` : ''}. Guardá la lista para conservar el cambio.` : 'Ahora vale cualquier marca: se elige la más barata de cada comercio. Guardá la lista para conservar el cambio.', 'info', 5000);
       } },
       h('option', { value: '', selected: !it.productId }, 'Cualquier marca'),
-      brands.map((p) => h('option', { value: p.id, selected: p.id === it.productId }, p.brand))
+      it.productId ? h('option', { value: it.productId, selected: true }, Cat.product(it.productId)?.brand || 'Marca actual') : null
     );
+    // A-3.2: sólo marcas con precio registrado y no excluidas
+    Promise.all(all.map(async (p) => ((await Cat.currentByProduct(p.id)).length && !ex.productExcluded(p) ? p : null))).then((ok) => {
+      for (const p of ok.filter(Boolean)) if (p.id !== it.productId) sel.append(h('option', { value: p.id }, p.brand));
+    });
     return sel;
   };
 
@@ -152,7 +158,7 @@ function editor(listId, rerender) {
     return el;
   };
 
-  // Pasos 4 a 6: validar, guardar como nueva versión y confirmar
+  // Pasos 4 a 7: guardar, validar (E-1), guardar como nueva versión con fecha y motivo, y confirmar
   const doSave = async (leave = true) => {
     errEl.textContent = '';
     if (!isDirty() && currentId) {
@@ -160,7 +166,7 @@ function editor(listId, rerender) {
       return true;
     }
     try {
-      // Paso 5: motivo de la versión (creación, edición o cambio de marca)
+      // Paso 6: motivo de la versión (creación, edición o cambio de marca)
       let note = 'Creación';
       if (currentId) {
         const prev = L.currentItems(L.getList(currentId));
@@ -179,7 +185,7 @@ function editor(listId, rerender) {
       } else if (!listId) history.replaceState(null, '', `#/listas/${currentId}`);
       return true;
     } catch (e) {
-      errEl.textContent = e.message; // E-1: vuelve al paso 3
+      errEl.textContent = e.message; // E-1.1: errores de validación; vuelve al paso 3
       errEl.scrollIntoView({ block: 'center', behavior: 'smooth' });
       return false;
     }
@@ -226,7 +232,7 @@ function editor(listId, rerender) {
       h('div', { class: 'row end' }, stateEl, saveBtn)
     ),
     list ? versionsCard(list, rerender, isDirty) : null,
-    steps('CU-01 · pasos 1–6 · A-1 · A-2 · A-3 · A-4 · E-1')
+    steps('CU-01 · pasos 1–7 · A-1 · A-2 · A-3 · E-1')
   );
 }
 
@@ -240,10 +246,10 @@ function versionsCard(list, rerender, isDirty) {
         {},
         h('div', {}, h('strong', {}, `v${v.v}`), ` · ${fmtDate(v.ts)} · ${v.items.length} ítem(s)`, h('br'), h('small', { class: 'muted' }, v.note || '')),
         v !== L.currentVersion(list)
-          ? h('button', { class: 'btn btn-ghost btn-sm', 'data-tip': 'Crea una nueva versión con el contenido de esta (A-3)', onclick: async () => {
+          ? h('button', { class: 'btn btn-ghost btn-sm', 'data-tip': 'Crea una nueva versión con el contenido de esta (A-2)', onclick: async () => {
               if (isDirty() && !(await confirmDialog('Restaurar versión', 'Tenés cambios sin guardar que se van a perder. ¿Restaurar igual?', { ok: 'Restaurar' }))) return;
               setLeaveGuard(null);
-              await L.saveVersion(list.id, v.name, v.items, `Restauración de la versión ${v.v}`);
+              await L.saveVersion(list.id, v.name, v.items, `Restauración (versión ${v.v})`);
               toast('Versión restaurada como nueva versión', 'ok');
               rerender();
             } }, icon('undo', { size: 16 }), 'Restaurar')

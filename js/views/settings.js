@@ -1,10 +1,10 @@
 // Seguridad, cuenta, preferencias y privacidad.
 import { HELP } from '../ui/help.js';
 import { h, icon } from '../ui/dom.js';
-import { pageHeader, card, toast, modal, confirmDialog, promptPassword, field, segmented, setBusy, steps } from '../ui/components.js';
+import { pageHeader, card, toast, modal, confirmDialog, promptPassword, field, segmented, setBusy } from '../ui/components.js';
 import * as Auth from '../core/auth.js';
 import * as UD from '../core/userdata.js';
-import { session, lock, applyPrefs, isAdmin, COLLAB_NAMES } from '../app/session.js';
+import { session, lock, applyPrefs, COLLAB_NAMES } from '../app/session.js';
 import { downloadBackup } from '../app/backup.js';
 import { passwordInput, strengthMeter, showRecoveryCode } from './login.js';
 
@@ -62,34 +62,7 @@ export async function render({ query, rerender }) {
   const costKm = h('input', { type: 'number', class: 'input', min: 0, max: 5000, step: 50, value: prefs.costPerKm, onchange: (e) => savePrefs({ costPerKm: Math.max(0, +e.target.value || 0) }) });
   const sim = h('input', { type: 'checkbox', checked: !!prefs.simulatePresence, onchange: (e) => savePrefs({ simulatePresence: e.target.checked }, e.target.checked ? 'Presencia simulada activada (sólo para demostración)' : 'Presencia simulada desactivada') });
   const act = UD.get('activity');
-  const accounts = isAdmin() ? await Auth.listAccounts() : [];
-  const accountsCard = isAdmin()
-    ? card(
-        h('h2', { class: 'h3' }, icon('user'), ' Cuentas y roles del dispositivo'),
-        h('p', { class: 'muted small' }, 'Como Administrador asignás el nivel de cada cuenta. Nivel 1: cargar tickets y reportar en góndola (también se lo puede dar cada usuario aceptando el rol). Nivel 2: además, cargar comercios, productos y precios a mano.'),
-        h(
-          'ul',
-          { class: 'cards' },
-          accounts.map((a) => {
-            const current = a.role === 'admin' ? 'admin' : String(a.collab || 0);
-            const sel = h('select', { class: 'input', 'aria-label': `Rol de ${a.displayName}`, 'data-tip': a.role === 'admin' ? 'El rol del Administrador no puede modificarse' : 'Cambia el nivel de Colaborador de esta cuenta' }, a.role === 'admin' ? h('option', { value: 'admin', selected: true }, 'Administrador') : null, COLLAB_NAMES.map((n, i) => h('option', { value: String(i), selected: current === String(i) }, n)));
-            sel.addEventListener('change', async () => {
-              // Paso 3: la cuenta elegida no puede ser la del Administrador (E-1)
-              if (a.role === 'admin') {
-                sel.value = current;
-                toast('El rol del Administrador no puede modificarse', 'error', 5000);
-                return;
-              }
-              await Auth.setCollab(a.id, Number(sel.value));
-              toast(`Nivel registrado: ${a.displayName} ahora es ${COLLAB_NAMES[Number(sel.value)]}`, 'ok'); // paso 4
-            });
-            return h('li', { class: 'row space ex-row' }, h('span', {}, h('strong', {}, a.displayName), h('small', { class: 'block muted' }, `@${a.username}${a.role === 'admin' ? ' · Administrador' : ''}`)), sel);
-          })
-        ),
-        steps('CU-11 · pasos 1–4 · E-1')
-      )
-    : null;
-
+  const points = await (await import('../app/session.js')).currentPoints();
   return h(
     'div',
     { class: 'page' },
@@ -99,9 +72,9 @@ export async function render({ query, rerender }) {
       h(
         'ul',
         { class: 'bullets' },
-        h('li', {}, 'Todo queda en este celular: no hay servidores ni copias en la nube.'),
+        h('li', {}, 'Tus datos personales (listas, perfil, tickets e historial) quedan cifrados en este dispositivo; la plataforma sólo conoce tu identificador seudónimo, tu nivel, tus puntos y tus aportes.'),
         h('li', {}, 'Tus listas, perfil y actividad se cifran con AES-256-GCM. La clave se deriva de tu contraseña (PBKDF2-SHA256, 600.000 iteraciones) y sólo vive en memoria mientras la app está desbloqueada.'),
-        h('li', {}, 'La app se bloquea sola por inactividad y al volver de segundo plano. Tras 5 intentos fallidos el ingreso se demora cada vez más.'),
+        h('li', {}, 'La app se bloquea sola por inactividad y al volver de segundo plano. Tras 5 intentos fallidos seguidos el ingreso se bloquea 15 minutos.'),
         h('li', {}, 'La ubicación se usa en el momento y no se guarda.'),
         h('li', {}, 'De los medios de pago sólo se guarda tipo y emisor; nunca números de tarjeta ni de cuenta.')
       )
@@ -129,7 +102,6 @@ export async function render({ query, rerender }) {
         }
       } }, 'Generar nuevo código'))
     ),
-    accountsCard,
     card(
       h('h2', { class: 'h3' }, 'Preferencias'),
       field('Bloqueo automático por inactividad', autoLock, null, 'Tiempo sin usar la app tras el cual se bloquea y pide de nuevo la contraseña o la huella.'),
@@ -147,12 +119,12 @@ export async function render({ query, rerender }) {
     ),
     card(
       h('h2', { class: 'h3' }, 'Demostración'),
-      h('label', { class: 'check' }, sim, h('span', {}, 'Simular presencia en sucursal (CU-06)', h('small', { class: 'hint block' }, 'Permite probar el reporte en góndola sin estar en el local. Los reportes simulados no suman puntos.')))
+      h('label', { class: 'check' }, sim, h('span', {}, 'Simular presencia en sucursal', h('small', { class: 'hint block' }, 'Permite probar los aportes desde la sucursal (voz, texto o cartel) sin estar en el local. Los aportes simulados no suman puntos.')))
     ),
     card(
-      h('h2', { class: 'h3' }, `Puntos: ${act.points}`),
-      h('p', { class: 'muted small' }, 'Reglas públicas: reporte válido 10 (+5 si registra una incidencia), ticket 2 por línea (máx. 30). Topes: 20 reportes y 3 tickets con puntos por día; mismo producto y sucursal, una vez cada 6 h.'),
-      act.pointsLog.length ? h('ul', { class: 'log' }, act.pointsLog.slice(0, 10).map((p) => h('li', {}, `+${p.amount} · ${p.reason} · ${new Date(p.ts).toLocaleDateString('es-AR')}`))) : null
+      h('h2', { class: 'h3' }, `Puntos: ${points}`),
+      h('p', { class: 'muted small' }, 'Reglas públicas: aporte desde la sucursal 10 por producto o promoción (hasta 30, +5 si registra una incidencia); ticket 2 por línea (máx. 30); carga manual 5. Topes por día: 20 aportes, 3 tickets y 20 cargas manuales con puntos; mismo producto y sucursal, una vez cada 6 h. Los aportes con precios fuera de rango confirmados no suman, y si el Administrador da de baja un aporte se descuentan sus puntos.'),
+      act.pointsLog.length ? h('ul', { class: 'log' }, act.pointsLog.slice(0, 10).map((p) => h('li', {}, `${p.amount > 0 ? '+' : ''}${p.amount} · ${p.reason} · ${new Date(p.ts).toLocaleDateString('es-AR')}`))) : null
     ),
     card(
       h('h2', { class: 'h3' }, 'Tus datos'),
@@ -162,10 +134,11 @@ export async function render({ query, rerender }) {
           toast('Copia cifrada descargada. Para restaurarla necesitás tu contraseña.', 'ok', 5000);
         } }, icon('download'), 'Descargar copia de seguridad cifrada'),
         h('button', { class: 'btn btn-ghost', onclick: async () => {
-          if (!(await confirmDialog('Borrar perfil de compra', 'Se eliminan medios de pago, disponibilidad, comercios excluidos y gamas. Tus listas se mantienen.', { ok: 'Borrar', danger: true }))) return;
+          if (!(await confirmDialog('Borrar perfil de compra', 'Se eliminan medios de pago, programas de socios, disponibilidad, exclusiones y gamas. Tus listas se mantienen.', { ok: 'Borrar', danger: true }))) return;
           await UD.update('profile', (p) => {
             p.payments = [];
-            p.availability = { buy: [], receive: [], verify: [], slots: {} };
+            p.availability = { buy: [], verify: [], slots: {} };
+            p.memberships = [];
             p.verifier = { enabled: false, consentAt: null };
             p.excluded = [];
             p.tiers = {};

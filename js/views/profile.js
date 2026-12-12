@@ -1,316 +1,380 @@
-// CU-05 Gestionar Perfil de Compra (RF-10, RF-11, RF-16, RF-19). Todo opcional y privado (RNF-10).
-// (a) incluye medios de pago con tipo y red, y programas de socios (condición de algunas promociones, sección 4.6).
+// CU-05 Gestionar Perfil de Compra (RF-08, RF-10, RF-11, RF-12, RF-13). Todas las secciones son opcionales y privadas.
+// 1 abre «Mi perfil» · 2 secciones con resumen · 3 elige una · 4 elementos de la sección · 5 agrega, modifica o quita
+// 6 guardar · 7 validar (E-1) · 8 guardar los cambios · 9 confirmación · A-1 sección «Colaboración».
 import { HELP } from '../ui/help.js';
 import { h, icon, clear } from '../ui/dom.js';
-import { pageHeader, card, toast, modal, segmented, field, steps, chip, confirmDialog } from '../ui/components.js';
+import { pageHeader, card, toast, segmented, field, steps, chip, modal } from '../ui/components.js';
 import * as UD from '../core/userdata.js';
 import * as Auth from '../core/auth.js';
-import { session, isAdmin, collabLevel, COLLAB_NAMES } from '../app/session.js';
+import { session, isAdmin, collabLevel, COLLAB_NAMES, POINT_RULES } from '../app/session.js';
+import { setLeaveGuard } from '../app/nav.js';
 import * as Cat from '../data/catalog.js';
 import * as L from '../app/listsvc.js';
 import { PAYMENT_ISSUERS } from '../data/demo-seed.js';
 import * as PR from '../core/promos.js';
 import { DAYS, DAYS_SHORT, TIERS, tierName } from '../core/engine.js';
+import { EXCLUSION_TYPES, exclusionFilter, exclusionKey } from '../core/exclusions.js';
 
-const REASONS = ['Precios altos', 'Mala atención', 'Faltantes frecuentes', 'Reputación baja', 'Difícil acceso', 'Promociones poco claras', 'Preferencia personal', 'Otro'];
+const REASONS = ['Precios altos', 'Mala atención', 'Faltantes frecuentes', 'Reputación baja', 'Difícil acceso', 'Promociones poco claras', 'Calidad', 'Preferencia personal', 'Otro'];
 const TYPE_LABEL = { billetera: 'Billetera virtual', banco: 'Banco', tarjeta: 'Tarjeta', efectivo: 'Efectivo' };
+const SECTIONS = [
+  { id: 'pagos', label: 'Medios de pago y programas de socios', icon: 'card' },
+  { id: 'disponibilidad', label: 'Disponibilidad', icon: 'calendar' },
+  { id: 'exclusiones', label: 'Exclusiones', icon: 'ban' },
+  { id: 'gamas', label: 'Gamas de calidad', icon: 'star' },
+  { id: 'colaboracion', label: 'Colaboración', icon: 'mic' },
+];
+const LEGACY_SECTION = { dias: 'disponibilidad', excluidos: 'exclusiones' };
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const mediumText = (p) => `${p.issuer}${p.kind ? ` · ${PR.KINDS[p.kind]}` : ''}${p.network ? ` ${p.network}` : ''}`;
+const daysText = (arr) => (arr?.length ? [1, 2, 3, 4, 5, 6, 0].filter((d) => arr.includes(d)).map((d) => DAYS_SHORT[d]).join(', ') : null);
 
 export async function render({ query }) {
-  let tab = query.get('s') || 'pagos';
-  const body = h('div');
-  const tabs = h('div', { class: 'tabs', role: 'tablist' });
-  const draw = () => {
-    clear(tabs);
-    for (const [id, label, ic] of [
-      ['pagos', 'Medios de pago y socios', 'card'],
-      ['dias', 'Disponibilidad', 'calendar'],
-      ['excluidos', 'Comercios', 'ban'],
-      ['gamas', 'Gamas', 'star'],
-    ])
-      tabs.append(h('button', { role: 'tab', class: ['tab', tab === id && 'active'], 'aria-selected': tab === id ? 'true' : 'false', onclick: () => ((tab = id), draw()) }, icon(ic, { size: 18 }), label));
-    clear(body).append(tab === 'pagos' ? payments() : tab === 'dias' ? availability() : tab === 'excluidos' ? excluded(draw) : tiers());
+  const root = h('div', { class: 'page' }, pageHeader('Mi perfil', { subtitle: 'Opcional y privado: se usa para afinar las búsquedas', help: HELP.profile }));
+  const stage = h('div');
+  root.append(stage, steps('CU-05 · pasos 1–9 · A-1 · E-1'));
+  const show = (...els) => {
+    clear(stage).append(...els);
+    window.scrollTo(0, 0);
   };
-  draw();
-  return h('div', { class: 'page' }, pageHeader('Mi perfil de compra', { subtitle: 'Opcional y privado: se usa para afinar las búsquedas', help: HELP.profile }), tabs, body, steps('CU-05 · pasos 1–4 · A-1 · E-1'));
+
+  // Paso 2: secciones del perfil con un resumen de cada una
+  const sections = (confirmation = null) => {
+    setLeaveGuard(null);
+    const pr = UD.get('profile');
+    const ex = pr.excluded || [];
+    const summary = {
+      pagos: `${pr.payments.length} medio(s) de pago · ${(pr.memberships || []).length} programa(s) de socios`,
+      disponibilidad: [daysText(pr.availability.buy) ? `Comprar: ${daysText(pr.availability.buy)}` : 'Sin días para comprar', collabLevel() && daysText(pr.availability.verify) ? `Relevar: ${daysText(pr.availability.verify)}` : null].filter(Boolean).join(' · '),
+      exclusiones: ex.length ? EXCLUSION_TYPES.map(([k, l]) => [l, ex.filter((e) => e.kind === k).length]).filter(([, n]) => n).map(([l, n]) => `${n} ${l.toLowerCase()}`).join(' · ') : 'Nada excluido',
+      gamas: `${Object.keys(pr.tiers || {}).length} marca(s) calificada(s)`,
+      colaboracion: isAdmin() ? 'Administrador' : COLLAB_NAMES[collabLevel()],
+    };
+    show(
+      confirmation ? h('div', { class: 'banner good', role: 'status' }, icon('check'), h('div', {}, h('strong', {}, 'Perfil actualizado'), h('span', {}, confirmation))) : null,
+      confirmation ? steps('CU-05 · paso 9') : null,
+      card(
+        h('h2', { class: 'h3' }, 'Secciones de tu perfil'),
+        h('ul', { class: 'section-list' }, SECTIONS.map((s) => h('li', {}, h('button', { class: 'section-item', onclick: () => open(s.id) }, icon(s.icon, { size: 22 }), h('span', {}, h('strong', {}, s.label), h('small', {}, summary[s.id])), icon('chevron', { size: 18 }))))),
+        steps('CU-05 · paso 2')
+      )
+    );
+  };
+
+  // Paso 3: elige una sección (A-1 si es «Colaboración»)
+  const open = (id) => (id === 'colaboracion' ? collaboration() : edit(id));
+
+  // Pasos 4 a 8 para las secciones con elementos
+  const edit = (id) => {
+    const pr = UD.get('profile');
+    const draft = {
+      payments: structuredClone(pr.payments),
+      memberships: [...(pr.memberships || [])],
+      availability: structuredClone({ buy: pr.availability.buy || [], verify: pr.availability.verify || [], slots: pr.availability.slots || {} }),
+      excluded: structuredClone(pr.excluded || []),
+      tiers: { ...(pr.tiers || {}) },
+    };
+    const initial = JSON.stringify(draft);
+    const dirty = () => JSON.stringify(draft) !== initial;
+    const sec = SECTIONS.find((s) => s.id === id);
+    const errBox = h('div', { role: 'alert' });
+    const unsaved = h('span', { class: 'unsaved', hidden: true }, '● Cambios sin guardar');
+    const touch = () => (unsaved.hidden = !dirty());
+    const content = id === 'pagos' ? paymentsEditor(draft, touch) : id === 'disponibilidad' ? availabilityEditor(draft, touch) : id === 'exclusiones' ? exclusionsEditor(draft, touch) : tiersEditor(draft, touch);
+    // Paso 6: guardar → 7 validar → 8 guardar los cambios → 9 confirmación
+    const save = async () => {
+      clear(errBox);
+      const errors = validate(id, draft);
+      if (errors.length) {
+        // E-1: el Comprador visualiza los errores y vuelve al paso 5
+        errBox.append(h('div', { class: 'banner bad' }, icon('alert'), h('div', {}, h('strong', {}, 'Revisá los datos'), h('ul', { class: 'bullets' }, errors.map((e) => h('li', {}, e))))), steps('CU-05 · E-1'));
+        return false;
+      }
+      await UD.update('profile', (p) => {
+        if (id === 'pagos') Object.assign(p, { payments: draft.payments, memberships: draft.memberships });
+        if (id === 'disponibilidad') p.availability = draft.availability;
+        if (id === 'exclusiones') p.excluded = draft.excluded;
+        if (id === 'gamas') p.tiers = draft.tiers;
+      });
+      setLeaveGuard(null);
+      sections(`Se guardó la sección «${sec.label}».`);
+      return true;
+    };
+    setLeaveGuard({ dirty, name: `la sección «${sec.label}»`, save });
+    show(
+      card(
+        h('div', { class: 'row space' }, h('h2', { class: 'h3' }, sec.label), unsaved),
+        content,
+        errBox,
+        h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => (dirty() ? confirmLeave(save) : sections()) }, 'Volver'), h('button', { class: 'btn btn-primary btn-lg', onclick: save }, icon('check'), 'Guardar')),
+        steps('CU-05 · pasos 4–8')
+      )
+    );
+  };
+
+  const confirmLeave = (save) =>
+    modal({
+      title: 'Cambios sin guardar',
+      content: h('p', {}, 'Si volvés sin guardar, los cambios de esta sección se pierden.'),
+      actions: [
+        { label: 'Seguir editando', value: null },
+        { label: 'Descartar', onClick: (close) => (close(), sections()) },
+        { label: 'Guardar', kind: 'primary', onClick: (close) => (close(), save()) },
+      ],
+    });
+
+  // A-1: sección «Colaboración»
+  const collaboration = () => {
+    const level = collabLevel();
+    const admin = isAdmin();
+    const toLevel = level === 0 ? 1 : 0;
+    const chk = h('input', { type: 'checkbox' });
+    const conditions =
+      level === 0
+        ? h(
+            'div',
+            {},
+            h('p', {}, 'Como Colaborador nivel 1 vas a poder aportar datos de mercado:'),
+            h('ul', { class: 'bullets' }, h('li', {}, 'Canales: voz o texto y foto de carteles estando dentro de la sucursal (geocerca de 150 m validada con la ubicación del dispositivo, que no se guarda), y tickets de tus compras.'), h('li', {}, `Puntos según reglas públicas: ${POINT_RULES.reporte} por producto o promoción aportados desde la sucursal (+${POINT_RULES.reporteConIncidencia} si registra una incidencia) y ${POINT_RULES.ticketPorLinea} por línea de ticket (máx. ${POINT_RULES.ticketMaximo}), con topes diarios; los precios fuera de rango confirmados no suman.`), h('li', {}, 'Uso de los aportes: se publican con tu identificador seudónimo, se aplican en las búsquedas de todos los usuarios, alimentan la reputación de los comercios y el Administrador puede dar de baja los erróneos (descontando sus puntos).'), h('li', {}, 'El nivel 2 (carga manual del catálogo) sólo lo asigna el Administrador.')),
+            h('label', { class: 'check' }, chk, h('span', {}, 'Acepto colaborar como Colaborador nivel 1'))
+          )
+        : h('div', {}, h('p', {}, `Si dejás de colaborar volvés a ser Comprador: perdés el nivel ${level === 2 ? '2 (y el 1)' : '1'} y ya no vas a poder aportar datos.${level === 2 ? ' El nivel 2 sólo puede volver a asignarlo el Administrador.' : ''}`), h('label', { class: 'check' }, chk, h('span', {}, 'Confirmo que quiero dejar de colaborar')));
+    show(
+      card(
+        h('h2', { class: 'h3' }, 'Colaboración'),
+        h('p', {}, h('strong', {}, 'Nivel actual: '), admin ? 'Administrador' : COLLAB_NAMES[level]), // A-1.1
+        admin
+          ? h('p', { class: 'muted' }, 'El nivel del Administrador no se modifica desde el perfil.')
+          : h(
+              'div',
+              { class: 'stack' },
+              conditions,
+              h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => sections() }, 'Volver'), h('button', { class: level === 0 ? 'btn btn-primary btn-lg' : 'btn btn-danger', onclick: async () => {
+                if (!chk.checked) return toast('Marcá la casilla para confirmar el cambio', 'info'); // A-1.2
+                session.account.collab = await Auth.setCollab(session.account.id, toLevel, session.account.displayName); // A-1.3
+                await UD.update('profile', (p) => {
+                  p.verifier = toLevel ? { enabled: true, consentAt: Date.now() } : { enabled: false, consentAt: null };
+                  if (!toLevel) p.availability.verify = [];
+                });
+                sections(toLevel ? 'Ahora sos Colaborador nivel 1: ya podés aportar datos desde «Aportar datos».' : 'Volviste a ser Comprador.'); // paso 9
+              } }, level === 0 ? 'Asumir el nivel 1' : 'Dejar de colaborar'))
+            ),
+        admin ? h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: () => sections() }, 'Volver')) : null,
+        steps('CU-05 · A-1.1–A-1.3')
+      )
+    );
+  };
+
+  const s = LEGACY_SECTION[query.get('s')] || query.get('s');
+  if (SECTIONS.some((x) => x.id === s)) open(s);
+  else sections(); // paso 1
+  return root;
 }
 
-const confirmSaved = () => toast('Perfil actualizado', 'ok'); // paso 4
+// ---------- Paso 7: validación según las reglas de la sección ----------
+function validate(id, d) {
+  const e = [];
+  if (id === 'pagos') {
+    const seen = new Set();
+    for (const p of d.payments) {
+      if (!PAYMENT_ISSUERS[p.issuer]) e.push(`«${p.issuer}» no es un emisor de la lista`);
+      if (p.network && (p.kind === 'billetera' || p.kind === 'efectivo' || PAYMENT_ISSUERS[p.issuer] === 'billetera')) e.push(`${mediumText(p)}: la red sólo corresponde a tarjetas`);
+      const k = `${p.issuer}|${p.kind || ''}|${p.network || ''}`;
+      if (seen.has(k)) e.push(`${mediumText(p)} está repetido`);
+      seen.add(k);
+    }
+    const ms = d.memberships.map((m) => m.toLowerCase());
+    if (new Set(ms).size !== ms.length) e.push('Hay programas de socios repetidos');
+    if (d.memberships.some((m) => m.trim().length < 3)) e.push('El nombre de cada programa de socios debe tener al menos 3 caracteres');
+  }
+  if (id === 'disponibilidad') {
+    for (const [k, s] of Object.entries(d.availability.slots || {})) if (s?.from && s?.to && s.from >= s.to) e.push(`Franja de «${k === 'buy' ? 'comprar' : 'relevar comercios'}»: «desde» debe ser anterior a «hasta»`);
+  }
+  if (id === 'exclusiones') {
+    const keys = d.excluded.map(exclusionKey);
+    if (new Set(keys).size !== keys.length) e.push('Hay elementos excluidos repetidos');
+    const f = exclusionFilter(d.excluded);
+    if (!Cat.stores().some((s) => !f.storeExcluded(s))) e.push('Al menos un comercio debe quedar habilitado');
+  }
+  if (id === 'gamas') {
+    for (const [pid, t] of Object.entries(d.tiers)) if (!TIERS.some((x) => x.id === t)) e.push(`Gama inválida para ${Cat.product(pid)?.name || pid}`);
+  }
+  return e;
+}
 
-// (a) Medios de pago (emisor, tipo y red; nunca números) y programas de socios
-const mediumText = (p) => `${p.issuer}${p.kind ? ` · ${PR.KINDS[p.kind]}` : ''}${p.network ? ` ${p.network}` : ''}`;
-function payments() {
-  const pr = UD.get('profile');
-  pr.memberships = pr.memberships || [];
+// ---------- Paso 4–5: medios de pago (emisor, tipo y red; nunca números) y programas de socios ----------
+function paymentsEditor(d, touch) {
   const listEl = h('ul', { class: 'chips wrap' });
   const memEl = h('ul', { class: 'chips wrap' });
   const draw = () => {
     clear(listEl);
-    if (!pr.payments.length) listEl.append(h('li', { class: 'muted' }, 'No cargaste medios de pago.'));
-    for (const p of pr.payments)
-      listEl.append(h('li', {}, h('span', { class: 'chip chip-on' }, mediumText(p), h('button', { class: 'chip-x', 'aria-label': `Quitar ${mediumText(p)}`, onclick: async () => {
-        pr.payments = pr.payments.filter((x) => x !== p);
-        await UD.save('profile');
-        confirmSaved();
-        draw();
-      } }, '×'))));
+    if (!d.payments.length) listEl.append(h('li', { class: 'muted' }, 'Sin medios de pago (el efectivo siempre se considera disponible).'));
+    for (const p of d.payments) listEl.append(h('li', {}, h('span', { class: 'chip chip-on' }, mediumText(p), h('button', { class: 'chip-x', 'aria-label': `Quitar ${mediumText(p)}`, onclick: () => ((d.payments = d.payments.filter((x) => x !== p)), draw(), touch()) }, '×'))));
     clear(memEl);
-    if (!pr.memberships.length) memEl.append(h('li', { class: 'muted' }, 'No cargaste programas de socios.'));
-    for (const m of pr.memberships)
-      memEl.append(h('li', {}, h('span', { class: 'chip chip-on' }, m, h('button', { class: 'chip-x', 'aria-label': `Quitar ${m}`, onclick: async () => {
-        pr.memberships = pr.memberships.filter((x) => x !== m);
-        await UD.save('profile');
-        confirmSaved();
-        draw();
-      } }, '×'))));
+    if (!d.memberships.length) memEl.append(h('li', { class: 'muted' }, 'Sin programas de socios.'));
+    for (const m of d.memberships) memEl.append(h('li', {}, h('span', { class: 'chip chip-on' }, m, h('button', { class: 'chip-x', 'aria-label': `Quitar ${m}`, onclick: () => ((d.memberships = d.memberships.filter((x) => x !== m)), draw(), touch()) }, '×'))));
   };
   draw();
   const sel = h('select', { class: 'input', 'aria-label': 'Emisor', onchange: () => {
     const t = PAYMENT_ISSUERS[sel.value];
     kind.value = t === 'billetera' ? 'billetera' : t === 'efectivo' ? 'efectivo' : kind.value === 'billetera' || kind.value === 'efectivo' ? '' : kind.value;
   } }, h('option', { value: '' }, 'Emisor…'), Object.entries(PAYMENT_ISSUERS).map(([name, type]) => h('option', { value: name }, `${name} (${TYPE_LABEL[type]})`)));
-  const kind = h('select', { class: 'input', 'aria-label': 'Tipo de medio', 'data-tip': 'Algunas promociones son sólo con crédito o sólo con débito' }, h('option', { value: '' }, 'Tipo (sin especificar)'), Object.entries(PR.KINDS).map(([k, v]) => h('option', { value: k }, v)));
-  const net = h('select', { class: 'input', 'aria-label': 'Red de la tarjeta', 'data-tip': 'Algunas promociones exigen una red (por ejemplo, sólo Visa)' }, h('option', { value: '' }, 'Red (sin especificar)'), PR.NETWORKS.map((n) => h('option', { value: n }, n)));
-  const err = h('p', { class: 'form-error', role: 'alert' });
+  const kind = h('select', { class: 'input', 'aria-label': 'Tipo de medio' }, h('option', { value: '' }, 'Tipo (sin especificar)'), Object.entries(PR.KINDS).map(([k, v]) => h('option', { value: k }, v)));
+  const net = h('select', { class: 'input', 'aria-label': 'Red de la tarjeta' }, h('option', { value: '' }, 'Red (sin especificar)'), PR.NETWORKS.map((n) => h('option', { value: n }, n)));
   const known = [...new Set(Cat.promos().map((p) => p.membership).filter(Boolean))].sort();
   const memIn = h('input', { class: 'input', list: 'ms-memberships', maxlength: 60, placeholder: 'Programa de socios (ej.: Club Coto)', 'aria-label': 'Programa de socios' });
-  const memErr = h('p', { class: 'form-error', role: 'alert' });
-  return card(
+  return h(
+    'div',
+    { class: 'stack' },
     h('h3', { class: 'h4' }, 'Medios de pago'),
-    h('p', { class: 'muted small' }, 'Se guarda sólo el emisor, el tipo y la red (por ejemplo «Banco Galicia · Tarjeta de crédito Visa»). Nunca números de tarjeta, de cuenta ni claves. Si no indicás tipo o red, el medio se considera compatible con cualquier promoción de ese emisor. El efectivo no hace falta cargarlo: siempre se considera disponible.'),
+    h('p', { class: 'muted small' }, 'Sólo el emisor, el tipo y la red (por ejemplo «Galicia · Tarjeta de crédito Visa»); nunca números de tarjeta, de cuenta ni claves. Sin tipo o red, el medio es compatible con cualquier promoción de ese emisor.'),
     listEl,
     h('div', { class: 'grid3' }, sel, kind, net),
-    h('div', { class: 'row end' }, h('button', { class: 'btn btn-secondary', onclick: async () => {
-      err.textContent = '';
-      const issuer = sel.value;
-      // Paso 2: medio existente, sin repetir y sin datos sensibles
-      if (!issuer || !PAYMENT_ISSUERS[issuer]) return (err.textContent = 'Elegí un emisor de la lista');
-      if ((kind.value === 'billetera' || kind.value === 'efectivo') && net.value) return (err.textContent = 'La red sólo corresponde a tarjetas');
-      const m = { type: PAYMENT_ISSUERS[issuer], issuer, kind: kind.value || null, network: net.value || null };
-      if (pr.payments.some((p) => p.issuer === m.issuer && (p.kind || null) === m.kind && (p.network || null) === m.network)) return (err.textContent = 'Ese medio ya está cargado');
-      pr.payments.push(m);
-      await UD.save('profile'); // paso 3
-      confirmSaved();
-      sel.value = '';
-      kind.value = '';
-      net.value = '';
+    h('div', { class: 'row end' }, h('button', { class: 'btn btn-secondary', onclick: () => {
+      if (!sel.value) return toast('Elegí un emisor de la lista', 'info');
+      d.payments.push({ type: PAYMENT_ISSUERS[sel.value], issuer: sel.value, kind: kind.value || null, network: net.value || null });
+      sel.value = kind.value = net.value = '';
       draw();
+      touch();
     } }, icon('plus', { size: 18 }), 'Agregar medio')),
-    err,
     h('h3', { class: 'h4' }, 'Programas de socios'),
-    h('p', { class: 'muted small' }, 'Algunas promociones de los comercios son sólo para socios de su programa de fidelidad. Cargá los programas de los que sos socio para que esas promociones se apliquen en tus búsquedas.'),
+    h('p', { class: 'muted small' }, 'Algunas promociones son sólo para socios de un programa de fidelidad del comercio o del banco.'),
     memEl,
     h('datalist', { id: 'ms-memberships' }, known.map((k) => h('option', { value: k }))),
-    h('div', { class: 'row' }, memIn, h('button', { class: 'btn btn-secondary', onclick: async () => {
-      memErr.textContent = '';
+    h('div', { class: 'row' }, memIn, h('button', { class: 'btn btn-secondary', onclick: () => {
       const v = memIn.value.trim();
-      if (v.length < 3) return (memErr.textContent = 'Escribí el nombre del programa');
-      if (pr.memberships.some((m) => m.toLowerCase() === v.toLowerCase())) return (memErr.textContent = 'Ese programa ya está cargado');
-      pr.memberships.push(v);
-      await UD.save('profile');
-      confirmSaved();
+      if (!v) return toast('Escribí el nombre del programa', 'info');
+      d.memberships.push(v);
       memIn.value = '';
       draw();
-    } }, icon('plus', { size: 18 }), 'Agregar programa')),
-    memErr
+      touch();
+    } }, icon('plus', { size: 18 }), 'Agregar programa'))
   );
 }
 
-// (b) Disponibilidad
-function availability() {
-  const pr = UD.get('profile');
-  const av = structuredClone(pr.availability);
+// ---------- Paso 4–5: disponibilidad (comprar y, si colabora, relevar comercios) ----------
+function availabilityEditor(d, touch) {
+  const av = d.availability;
   av.slots = av.slots || {};
-  const err = h('p', { class: 'form-error', role: 'alert' });
   const row = (key, label, hint) => {
     const chips = h('div', { class: 'chips' });
     const drawChips = () => {
       clear(chips);
-      [1, 2, 3, 4, 5, 6, 0].forEach((d) => chips.append(chip(DAYS_SHORT[d], { active: av[key].includes(d), title: DAYS[d], onClick: () => ((av[key] = av[key].includes(d) ? av[key].filter((x) => x !== d) : [...av[key], d].sort()), drawChips()) })));
+      [1, 2, 3, 4, 5, 6, 0].forEach((x) => chips.append(chip(DAYS_SHORT[x], { active: av[key].includes(x), title: DAYS[x], onClick: () => ((av[key] = av[key].includes(x) ? av[key].filter((y) => y !== x) : [...av[key], x].sort()), drawChips(), touch()) })));
     };
     drawChips();
-    const from = h('input', { type: 'time', class: 'input', value: av.slots[key]?.from || '', 'aria-label': `${label}: desde` });
-    const to = h('input', { type: 'time', class: 'input', value: av.slots[key]?.to || '', 'aria-label': `${label}: hasta` });
-    from.addEventListener('change', () => (av.slots[key] = { ...(av.slots[key] || {}), from: from.value }));
-    to.addEventListener('change', () => (av.slots[key] = { ...(av.slots[key] || {}), to: to.value }));
+    const from = h('input', { type: 'time', class: 'input', value: av.slots[key]?.from || '', 'aria-label': `${label}: desde`, onchange: (e) => ((av.slots[key] = { ...(av.slots[key] || {}), from: e.target.value }), touch()) });
+    const to = h('input', { type: 'time', class: 'input', value: av.slots[key]?.to || '', 'aria-label': `${label}: hasta`, onchange: (e) => ((av.slots[key] = { ...(av.slots[key] || {}), to: e.target.value }), touch()) });
     return h('fieldset', { class: 'fieldset' }, h('legend', {}, label), hint ? h('small', { class: 'hint' }, hint) : null, chips, h('div', { class: 'grid2' }, field('Desde (opcional)', from), field('Hasta (opcional)', to)));
   };
-  return card(
-    row('buy', 'Días para comprar', 'Se usan en la búsqueda con «Mis días».'),
-    row('receive', 'Días para recibir compras'),
-    row('verify', 'Días para colaborar', 'Al marcarlos te ofrecemos ser Colaborador: cargar tickets y reportar precios en góndola.'),
-    h('p', { class: 'muted small' }, collabLevel() ? `Tu rol: ${COLLAB_NAMES[collabLevel()]}${pr.verifier.consentAt ? ` (desde ${new Date(pr.verifier.consentAt).toLocaleDateString('es-AR')})` : ''}.` : 'Rol: Comprador. Marcá días para colaborar si querés sumarte como Colaborador.'),
-    err,
-    h('div', { class: 'row end' }, session.account.collab ? h('button', { class: 'btn btn-ghost', 'data-tip': 'Volvés a ser Comprador: ya no vas a poder cargar tickets, reportar en góndola ni cargar catálogo.', onclick: async () => {
-      if (!(await confirmDialog('Dejar de ser Colaborador', '¿Querés dejar el rol de Colaborador? Ya no podrás cargar tickets, reportar en góndola ni cargar catálogo. Si tenías nivel 2, el Administrador tendrá que volver a otorgarlo.', { ok: 'Dejar el rol' }))) return;
-      pr.verifier = { enabled: false, consentAt: null };
-      pr.availability.verify = [];
-      await UD.save('profile');
-      session.account.collab = await Auth.setCollab(session.account.id, 0);
-      toast('Ahora sos Comprador', 'ok');
-      location.hash = '#/';
-    } }, 'Dejar el rol de Colaborador') : null, h('button', { class: 'btn btn-primary', 'data-tip': 'Guarda tus días y franjas horarias', onclick: async () => {
-      err.textContent = '';
-      // Paso 2: franjas coherentes
-      for (const [k, s] of Object.entries(av.slots)) if (s?.from && s?.to && s.from >= s.to) return (err.textContent = `Franja inválida en «${k === 'buy' ? 'comprar' : k === 'receive' ? 'recibir' : 'colaborar'}»: «desde» debe ser anterior a «hasta»`);
-      // A-1: consentimiento explícito para ser Colaborador (nivel 1)
-      if (av.verify.length && !session.account.collab && !isAdmin()) {
-        const ok = await collabConsent();
-        if (!ok) {
-          av.verify = [];
-          toast('No se guardaron los días para colaborar', 'info');
-        } else {
-          pr.verifier = { enabled: true, consentAt: Date.now() };
-          session.account.collab = await Auth.setCollab(session.account.id, 1);
-        }
-      }
-      pr.availability = av;
-      await UD.save('profile');
-      confirmSaved();
-    } }, icon('check'), 'Guardar disponibilidad'))
-  );
+  return h('div', { class: 'stack' }, row('buy', 'Días para comprar', 'La búsqueda con «Mis días» usa estos días.'), collabLevel() ? row('verify', 'Días para relevar comercios', 'Como Colaborador, cuándo podés aportar datos desde las sucursales.') : h('p', { class: 'muted small' }, 'Si colaborás (sección «Colaboración»), también podés indicar los días para relevar comercios.'));
 }
 
-function collabConsent() {
-  return new Promise((resolve) => {
-    const chk = h('input', { type: 'checkbox' });
-    const m = modal({
-      title: 'Ser Colaborador',
-      content: h(
-        'div',
-        {},
-        h('p', {}, 'Como Colaborador nivel 1 vas a poder cargar tickets de compra y reportar precios, promociones y faltantes estando dentro de una sucursal (a menos de 50 m, validado por GPS). El nivel 2 (cargar comercios, productos y precios a mano) lo otorga el Administrador.'),
-        h('ul', { class: 'bullets' }, h('li', {}, 'Tu ubicación se usa sólo para validar la geocerca en el momento y no se guarda.'), h('li', {}, 'Los reportes se publican sin tu nombre y suman puntos según reglas públicas.'), h('li', {}, 'Podés dejar el rol cuando quieras.')),
-        h('label', { class: 'check' }, chk, h('span', {}, 'Acepto participar como Colaborador'))
-      ),
-      actions: [
-        { label: 'No, gracias', value: false },
-        { label: 'Aceptar', kind: 'primary', onClick: (close) => (chk.checked ? close(true) : toast('Marcá la casilla para aceptar', 'info')) },
-      ],
-      onClose: (v) => resolve(!!v),
-    });
-    void m;
-  });
-}
-
-// (c) Comercios excluidos con motivo opcional
-function excluded(redraw) {
-  const pr = UD.get('profile');
-  const q = h('input', { class: 'input', type: 'search', placeholder: 'Buscar cadena, sucursal o barrio' });
+// ---------- Paso 4–5: exclusiones (cadenas, sucursales, marcas y productos) con resumen agrupado ----------
+function exclusionsEditor(d, touch) {
+  const q = h('input', { class: 'input', type: 'search', placeholder: 'Buscar cadena, sucursal, marca o producto', 'aria-label': 'Buscar qué excluir' });
   const res = h('ul', { class: 'pick-list compact' });
-  const err = h('p', { class: 'form-error', role: 'alert' });
-  const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const isEx = (kind, id) => pr.excluded.some((e) => e.kind === kind && e.id === id);
-  const search = () => {
-    clear(res);
-    const n = norm(q.value.trim());
-    if (!n) return;
-    const chains = Cat.chains().filter((c) => norm(c.name).includes(n)).slice(0, 5);
-    const stores = Cat.stores().filter((s) => norm(`${s.name} ${s.barrio} ${s.address}`).includes(n)).slice(0, 12);
-    for (const c of chains) res.append(h('li', {}, h('button', { class: 'pick-item', disabled: isEx('chain', c.id), onclick: () => exclude('chain', c.id, `Cadena ${c.name}`) }, icon('store', { size: 18 }), h('span', {}, h('strong', {}, `Toda la cadena ${c.name}`), h('small', {}, isEx('chain', c.id) ? 'ya excluida' : 'excluir cadena completa')))));
-    for (const s of stores) res.append(h('li', {}, h('button', { class: 'pick-item', disabled: isEx('store', s.id), onclick: () => exclude('store', s.id, s.name) }, icon('pin', { size: 18 }), h('span', {}, h('strong', {}, s.name), h('small', {}, `${s.address}${isEx('store', s.id) ? ' · ya excluida' : ''}`)))));
+  const summary = h('div');
+  const has = (e) => d.excluded.some((x) => exclusionKey(x) === exclusionKey(e));
+  const brands = () => {
+    const m = new Map();
+    for (const p of Cat.products()) if (p.brand && p.brand !== 'Sin marca') m.set(p.brand, (m.get(p.brand) || new Set()).add(p.category));
+    return m;
   };
-  q.addEventListener('input', search);
-  const exclude = (kind, id, name) => {
+  const add = (e) => {
     const reason = h('select', { class: 'input' }, h('option', { value: '' }, 'Sin motivo'), REASONS.map((r) => h('option', { value: r }, r)));
     modal({
-      title: `Excluir ${name}`,
-      content: h('div', {}, h('p', {}, 'No se tendrá en cuenta en las búsquedas hasta que lo reincorpores.'), field('Motivo (opcional)', reason)),
+      title: `Excluir ${e.name}`,
+      content: h('div', {}, h('p', {}, 'No se tendrá en cuenta en las búsquedas ni en las propuestas hasta que lo reincorpores.'), field('Motivo (opcional)', reason)),
       actions: [
         { label: 'Cancelar', value: null },
-        {
-          label: 'Excluir',
-          kind: 'danger',
-          onClick: async (close) => {
-            const next = [...pr.excluded, { kind, id, name, reason: reason.value || null, at: Date.now() }];
-            // Paso 2: debe quedar al menos un comercio habilitado (E-1)
-            const exC = new Set(next.filter((e) => e.kind === 'chain').map((e) => e.id));
-            const exS = new Set(next.filter((e) => e.kind === 'store').map((e) => e.id));
-            if (!Cat.stores().some((s) => !exC.has(s.chainId) && !exS.has(s.id))) {
-              close();
-              err.textContent = 'No podés excluir todos los comercios: al menos uno debe quedar habilitado.';
-              return;
-            }
-            pr.excluded = next;
-            await UD.save('profile');
-            close();
-            confirmSaved();
-            redraw();
-          },
-        },
+        { label: 'Excluir', kind: 'danger', onClick: (close) => {
+          d.excluded.push({ ...e, reason: reason.value || null, at: Date.now() });
+          close();
+          q.value = '';
+          clear(res);
+          drawSummary();
+          touch();
+        } },
       ],
     });
   };
-  return card(
-    h('p', { class: 'muted small' }, 'Excluí cadenas completas o sucursales de tu geocerca. Es una decisión personal: no afecta a otros usuarios.'),
-    h('div', { class: 'row' }, q),
-    res,
-    err,
-    h('h3', { class: 'h4' }, `Excluidos (${pr.excluded.length})`),
-    pr.excluded.length
-      ? h(
-          'ul',
-          { class: 'cards' },
-          pr.excluded.map((e) => h('li', { class: 'row space ex-row' }, h('span', {}, h('strong', {}, e.name), h('small', { class: 'block muted' }, e.reason || 'Sin motivo')), h('button', { class: 'btn btn-ghost btn-sm', onclick: async () => {
-            pr.excluded = pr.excluded.filter((x) => x !== e);
-            await UD.save('profile');
-            toast('Comercio reincorporado', 'ok');
-            redraw();
-          } }, icon('undo', { size: 16 }), 'Reincorporar')))
-        )
-      : h('p', { class: 'muted' }, 'No excluiste comercios.')
-  );
+  const item = (e, ic, title, sub) => h('li', {}, h('button', { class: 'pick-item', disabled: has(e), onclick: () => add(e) }, icon(ic, { size: 18 }), h('span', {}, h('strong', {}, title), h('small', {}, has(e) ? 'ya excluido' : sub))));
+  q.addEventListener('input', () => {
+    clear(res);
+    const n = norm(q.value.trim());
+    if (n.length < 2) return;
+    for (const c of Cat.chains().filter((c) => norm(c.name).includes(n)).slice(0, 4)) res.append(item({ kind: 'chain', id: c.id, name: `Cadena ${c.name}` }, 'store', `Toda la cadena ${c.name}`, 'excluir la cadena completa'));
+    for (const s of Cat.stores().filter((s) => norm(`${s.name} ${s.barrio} ${s.address}`).includes(n)).slice(0, 6)) res.append(item({ kind: 'store', id: s.id, name: s.name }, 'pin', s.name, `sucursal · ${s.address}`));
+    for (const [b, cats] of [...brands()].filter(([b]) => norm(b).includes(n)).slice(0, 4)) {
+      res.append(item({ kind: 'brand', brand: b, name: `Marca ${b}` }, 'ban', `Toda la marca ${b}`, 'excluir la marca completa'));
+      for (const c of [...cats].sort()) res.append(item({ kind: 'brandCategory', brand: b, category: c, name: `${b} en ${c}` }, 'layers', `${b} · sólo ${c}`, 'excluir los productos de la marca en esta categoría'));
+    }
+    for (const p of Cat.products().filter((p) => norm(p.name).includes(n)).slice(0, 8)) res.append(item({ kind: 'product', id: p.id, name: p.name }, 'ban', p.name, 'excluir este producto de la marca'));
+    if (!res.children.length) res.append(h('li', { class: 'muted pad' }, 'Sin resultados.'));
+  });
+  const drawSummary = () => {
+    clear(summary).append(h('h3', { class: 'h4' }, `Resumen de lo excluido (${d.excluded.length})`));
+    if (!d.excluded.length) return summary.append(h('p', { class: 'muted' }, 'No excluiste nada.'));
+    for (const [k, label] of EXCLUSION_TYPES) {
+      const group = d.excluded.filter((e) => e.kind === k);
+      if (!group.length) continue;
+      summary.append(h('div', { class: 'excl-group' }, h('strong', {}, `${label} (${group.length})`), h('ul', { class: 'cards' }, group.map((e) => h('li', { class: 'row space ex-row' }, h('span', {}, e.name, h('small', { class: 'block muted' }, e.reason || 'Sin motivo')), h('button', { class: 'btn btn-ghost btn-sm', onclick: () => ((d.excluded = d.excluded.filter((x) => x !== e)), drawSummary(), touch()) }, icon('undo', { size: 16 }), 'Reincorporar'))))));
+    }
+  };
+  drawSummary();
+  return h('div', { class: 'stack' }, h('p', { class: 'muted small' }, 'Excluí cadenas, sucursales, marcas completas, los productos de una marca en una categoría o productos puntuales. Es una decisión personal y no afecta a otros usuarios.'), q, res, summary);
 }
 
-// (d) Gamas personales de calidad
-function tiers() {
-  const pr = UD.get('profile');
+// ---------- Paso 4–5: gamas personales de calidad ----------
+function tiersEditor(d, touch) {
   const inLists = new Set(L.activeLists().flatMap((l) => L.currentItems(l).map((i) => i.generic)));
   let filter = 'listas';
   const q = h('input', { class: 'input', type: 'search', placeholder: 'Filtrar productos' });
   const box = h('div');
   const draw = () => {
     clear(box);
-    const n = q.value.toLowerCase();
+    const n = norm(q.value);
     const gens = Cat.generics()
       .filter((g) => g.count > 1)
       .filter((g) => (filter === 'listas' ? inLists.has(g.key) : true))
-      .filter((g) => !n || g.name.toLowerCase().includes(n))
+      .filter((g) => !n || norm(g.name).includes(n))
       .sort((a, b) => a.name.localeCompare(b.name, 'es'));
     if (!gens.length) box.append(h('p', { class: 'muted' }, filter === 'listas' ? 'Tus listas no tienen productos con varias marcas. Probá con «Todos».' : 'Sin resultados.'));
-    for (const g of gens.slice(0, 60)) {
+    for (const g of gens.slice(0, 60))
       box.append(
         h(
           'details',
           { class: 'tier-group' },
-          h('summary', {}, `${g.name} ${g.presentation}`, h('small', { class: 'muted' }, ` · ${Cat.productsByGeneric(g.key).filter((p) => pr.tiers[p.id]).length}/${g.count} calificadas`)),
+          h('summary', {}, `${g.name} ${g.presentation}`, h('small', { class: 'muted' }, ` · ${Cat.productsByGeneric(g.key).filter((p) => d.tiers[p.id]).length}/${g.count} calificadas`)),
           h(
             'ul',
             {},
             Cat.productsByGeneric(g.key).map((p) => {
-              const sel = h('select', { class: 'input', 'aria-label': `Gama de ${p.brand}` }, h('option', { value: '' }, 'Sin gama'), TIERS.map((t) => h('option', { value: t.id, selected: pr.tiers[p.id] === t.id }, t.name)));
-              sel.addEventListener('change', async () => {
-                if (sel.value) pr.tiers[p.id] = sel.value;
-                else delete pr.tiers[p.id];
-                await UD.save('profile');
-                confirmSaved();
+              const sel = h('select', { class: 'input', 'aria-label': `Gama de ${p.brand}` }, h('option', { value: '' }, 'Sin gama'), TIERS.map((t) => h('option', { value: t.id, selected: d.tiers[p.id] === t.id }, t.name)));
+              sel.addEventListener('change', () => {
+                if (sel.value) d.tiers[p.id] = sel.value;
+                else delete d.tiers[p.id];
+                touch();
               });
               return h('li', { class: 'row space' }, h('span', {}, p.brand), sel);
             })
           )
         )
       );
-    }
   };
   q.addEventListener('input', draw);
   draw();
-  return card(
-    h('p', { class: 'muted small' }, 'Calificá cada marca con tu propio criterio. Las gamas son privadas: nadie más puede verlas ni modificarlas, y se usan en el «modo experto».'),
+  return h(
+    'div',
+    { class: 'stack' },
+    h('p', { class: 'muted small' }, 'Calificá cada marca con tu propio criterio (una sola gama por producto y marca). Son privadas y se usan en el «modo experto» de la optimización de marcas.'),
     h('div', { class: 'tier-legend' }, TIERS.map((t) => h('span', { class: `tier tier-${t.id}` }, t.name))),
     segmented('tierfilter', [
       { value: 'listas', label: 'De mis listas' },
       { value: 'todos', label: 'Todos' },
     ], filter, (v) => ((filter = v), draw())),
-    h('div', { class: 'row' }, q),
+    q,
     box
   );
 }

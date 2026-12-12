@@ -1,4 +1,4 @@
-// CU-08 Sincronizar Precios Abiertos y Catálogos de APIs (Administrador / Planificador de tareas).
+// CU-09 Sincronizar Fuentes de Precios Abiertos (Planificador de tareas o el Administrador en forma manual, por fuente).
 import { HELP } from '../ui/help.js';
 import { h, icon, clear } from '../ui/dom.js';
 import { pageHeader, card, empty, toast, steps, field, setBusy, confirmDialog } from '../ui/components.js';
@@ -8,15 +8,18 @@ import { isAdmin } from '../app/session.js';
 import { runSync, DemoAdapter, sepaAdapter } from '../app/sync.js';
 
 export async function render({ rerender }) {
-  if (!isAdmin()) return h('div', { class: 'page' }, pageHeader('Sincronizar precios', { help: HELP.sync }), empty('lock', 'Sólo para el Administrador', 'La primera cuenta creada en el dispositivo administra la sincronización.'));
+  if (!isAdmin()) return h('div', { class: 'page' }, pageHeader('Sincronizar fuentes', { help: HELP.sync }), empty('lock', 'Sólo para el Administrador', 'La primera cuenta creada en el dispositivo administra la sincronización.'));
   const stats = await Cat.stats();
   const log = (await Cat.meta.get('syncLog')) || [];
   const lastSync = await Cat.meta.get('lastSync');
+  const stale = (await Cat.meta.get('staleSources')) || [];
+  const quarantine = (await Cat.meta.get('quarantine')) || [];
   const progress = h('p', { class: 'muted small', 'aria-live': 'polite' });
   const onProgress = (msg) => (progress.textContent = msg);
 
+  // Paso 9: el Administrador recibe el resultado: fuentes actualizadas y desactualizadas
   const showResults = (res) => {
-    for (const r of res) toast(r.ok ? `${r.source}: ${r.changed} precio(s) actualizados` : `${r.source}: ${r.error}`, r.ok ? 'ok' : 'error', 6000);
+    for (const r of res) toast(r.ok ? `${r.source}: actualizada · ${r.changed} precio(s) nuevos o modificados` : `${r.source}: desactualizada · ${r.error}`, r.ok ? 'ok' : 'error', 6000);
     rerender();
   };
 
@@ -50,9 +53,10 @@ export async function render({ rerender }) {
   return h(
     'div',
     { class: 'page' },
-    pageHeader('Sincronizar precios', { subtitle: `Última sincronización: ${lastSync || '—'}`, help: HELP.sync }),
+    pageHeader('Sincronizar fuentes', { subtitle: `Última sincronización: ${lastSync || '—'}`, help: HELP.sync }),
+    stale.length ? h('div', { class: 'banner bad', role: 'status' }, icon('alert'), h('div', {}, h('strong', {}, 'Fuentes desactualizadas'), h('span', {}, stale.join(' · ')))) : null,
     card(h('h2', { class: 'h3' }, 'Catálogo local'), h('dl', { class: 'dl' }, h('dt', {}, 'Sucursales'), h('dd', {}, String(stats.stores)), h('dt', {}, 'Productos'), h('dd', {}, String(stats.products)), h('dt', {}, 'Precios vigentes'), h('dd', {}, stats.prices.toLocaleString('es-AR')), h('dt', {}, 'Versiones históricas'), h('dd', {}, stats.history.toLocaleString('es-AR')), h('dt', {}, 'Promociones'), h('dd', {}, String(stats.promos)))),
-    card(h('h2', { class: 'h3' }, 'Fuente de demostración'), h('p', { class: 'muted small' }, 'Simula la publicación diaria de precios. El Planificador de tareas la ejecuta automáticamente una vez por día al abrir la app.'), h('div', { class: 'row end' }, demoBtn)),
+    card(h('h2', { class: 'h3' }, 'Fuente de demostración'), h('p', { class: 'muted small' }, 'Simula la publicación diaria de Precios Claros y de los catálogos y promociones de las cadenas. El Planificador de tareas la ejecuta automáticamente una vez por día al abrir la app.'), h('div', { class: 'row end' }, demoBtn)),
     card(
       h('h2', { class: 'h3' }, 'Precios Claros / SEPA (archivo)'),
       h('p', { class: 'muted small' }, 'Descargá el dataset SEPA desde datos.produccion.gob.ar (Precios Claros) en una computadora o en el celular y cargalo acá. Se importan sólo las sucursales del radio elegido; los precios nuevos se agregan como versiones sin borrar las anteriores.'),
@@ -65,9 +69,10 @@ export async function render({ rerender }) {
     card(
       h('h2', { class: 'h3' }, 'Registro de ejecuciones'),
       log.length
-        ? h('ul', { class: 'log' }, log.slice(0, 15).map((r) => h('li', { class: r.ok ? '' : 'bad' }, h('strong', {}, new Date(r.ts).toLocaleString('es-AR')), ` · ${r.actor || 'Sistema'} · ${r.source}`, h('br'), h('small', {}, r.ok ? `${(r.prices ?? 0).toLocaleString('es-AR')} precios leídos · ${(r.changed ?? 0).toLocaleString('es-AR')} nuevos/modificados${r.invalid ? ` · ${r.invalid} inválidos` : ''}${r.elapsedMs != null ? ` · ${r.elapsedMs} ms` : ''}${r.note ? ` · ${r.note}` : ''}` : `Fuente desactualizada, lote en cuarentena: ${r.error}`))))
+        ? h('ul', { class: 'log' }, log.slice(0, 15).map((r) => h('li', { class: r.ok ? '' : 'bad' }, h('strong', {}, new Date(r.ts).toLocaleString('es-AR')), ` · ${r.actor || 'Sistema'} · ${r.source}`, h('br'), h('small', {}, r.ok ? `Actualizada · ${(r.prices ?? 0).toLocaleString('es-AR')} precios leídos · ${(r.changed ?? 0).toLocaleString('es-AR')} nuevos/modificados${r.invalid ? ` · ${r.invalid} inválidos` : ''}${r.elapsedMs != null ? ` · ${r.elapsedMs} ms` : ''}${r.note ? ` · ${r.note}` : ''}` : `Desactualizada: ${r.error}`))))
         : h('p', { class: 'muted' }, 'Sin ejecuciones.')
     ),
+    quarantine.length ? card(h('h2', { class: 'h3' }, 'Lotes en cuarentena'), h('ul', { class: 'log' }, quarantine.slice(0, 10).map((q) => h('li', {}, h('strong', {}, new Date(q.ts).toLocaleString('es-AR')), ` · ${q.source}`, h('br'), h('small', {}, `${q.error} · ${q.records} registro(s) sin aplicar`))))) : null,
     card(
       h('h2', { class: 'h3' }, 'Restablecer catálogo'),
       h('p', { class: 'muted small' }, 'Borra precios, sucursales e importaciones y vuelve a generar los datos de demostración. No afecta las cuentas ni sus listas.'),
@@ -77,6 +82,6 @@ export async function render({ rerender }) {
         location.reload();
       } }, 'Restablecer'))
     ),
-    steps('CU-08 · pasos 1–7 · E-1')
+    steps('CU-09 · pasos 1–9 · E-1 · E-2')
   );
 }

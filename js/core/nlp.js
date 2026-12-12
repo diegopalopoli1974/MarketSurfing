@@ -88,3 +88,96 @@ export function interpret(text) {
   if (out.price == null && out.stock !== 'out') out.notes.push('No se reconoció el precio');
   return out;
 }
+
+// ---------- CU-06: extracción de un aporte completo (varios productos, promociones de medios de pago y problemas) ----------
+const DAY_WORDS = [
+  ['domingo', 0],
+  ['lunes', 1],
+  ['martes', 2],
+  ['miercoles', 3],
+  ['jueves', 4],
+  ['viernes', 5],
+  ['sabado', 6],
+];
+const PROBLEM_RE = /\b(sucio|sucia|cerrad[oa]|no funciona|rota?|sin precio|no tiene precio|no respetan?|no aplica(?:n)?|no coincide|mal etiquetad[oa]|vencid[oa]s?|cola|demora|maltrato|no aceptan|no anda)\b/;
+const ISSUER_NAMES = { 'mercado pago': 'Mercado Pago', modo: 'MODO', 'cuenta dni': 'Cuenta DNI', 'naranja x': 'Naranja X', uala: 'Ualá', 'banco nacion': 'Banco Nación', galicia: 'Galicia', santander: 'Santander', bbva: 'BBVA', provincia: 'Banco Provincia', macro: 'Macro', efectivo: 'Efectivo' };
+
+/** Días mencionados («jueves», «lunes a viernes», «fines de semana»); null = todos. */
+export function parseDays(text) {
+  const t = norm(text);
+  let m;
+  if (/\bfines? de semana\b/.test(t)) return [0, 6];
+  if ((m = t.match(/\b(lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?\s+a(?:l)?\s+(lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?\b/))) {
+    const a = DAY_WORDS.find((d) => d[0] === m[1])[1];
+    const b = DAY_WORDS.find((d) => d[0] === m[2])[1];
+    const out = [];
+    for (let d = a; ; d = (d + 1) % 7) {
+      out.push(d);
+      if (d === b || out.length > 7) break;
+    }
+    return out;
+  }
+  const found = DAY_WORDS.filter(([w]) => new RegExp(`\\b${w}s?\\b`).test(t)).map(([, d]) => d);
+  return found.length ? found : null;
+}
+
+/** Fecha de fin de vigencia informada («hasta el 31/12», «válido hasta 15-01-2027»). */
+export function parseUntil(text, today = new Date()) {
+  const m = norm(text).match(/\b(?:hasta|vigente hasta|valido hasta|vence)\s+(?:el\s+)?(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?/);
+  if (!m) return null;
+  let y = m[3] ? Number(m[3]) : today.getFullYear();
+  if (y < 100) y += 2000;
+  const d = new Date(y, Number(m[2]) - 1, Number(m[1]), 12);
+  if (!m[3] && d < today) d.setFullYear(d.getFullYear() + 1);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function parseCap(t) {
+  const m = t.match(/\b(?:tope|reintegro maximo|maximo de reintegro|hasta \$)\s*(?:de\s*)?\$?\s*([\d.,]{3,})/);
+  if (!m) return null;
+  const v = parseAmount(m[1]);
+  return v && v > 0 ? v : null;
+}
+
+/**
+ * Extrae del texto (dictado, escrito o leído de un cartel por OCR) los datos estructurados del aporte:
+ * items [{ product, alternatives, price, promo, stock, confidence }], payPromos [{ issuer, pct, cap, capPeriod, days, until }],
+ * problems [texto], days, until y la confianza global.
+ */
+export function extractAporte(text) {
+  const raw = String(text || '').slice(0, 2000);
+  const segments = raw
+    .split(/\n|;|\.(?=\s|$)|\s+(?:y tambien|tambien|ademas)\s+/i)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 3);
+  const out = { text: raw, items: [], payPromos: [], problems: [], days: parseDays(raw), until: parseUntil(raw), confidence: 0 };
+  for (const seg of segments) {
+    const t = norm(seg);
+    const r = interpret(seg);
+    const pct = t.match(/\b(\d{1,2})\s*(?:%|por ciento)/);
+    const issuerKey = Object.keys(ISSUER_NAMES).find((k) => t.includes(k));
+    const isPayPromo = issuerKey && pct && (!r.product || r.confidence < 0.5 || /\b(reintegro|descuento|ahorro|devolucion)\b/.test(t)) && !(r.product && r.price);
+    if (isPayPromo) {
+      out.payPromos.push({ issuer: ISSUER_NAMES[issuerKey], pct: Number(pct[1]), cap: parseCap(t), capPeriod: /\bpor mes|mensual\b/.test(t) ? 'mes' : /\bpor semana|semanal\b/.test(t) ? 'semana' : 'compra', days: parseDays(seg) || out.days, until: parseUntil(seg) || out.until, mode: /\breintegro|devolucion\b/.test(t) ? 'reintegro' : 'caja' });
+      continue;
+    }
+    if (r.product && (r.price != null || r.stock || r.promo) && r.confidence >= 0.3) {
+      if (r.promo && r.issuer) r.promo = null; // la promoción bancaria no es del comercio
+      out.items.push({ product: r.product, alternatives: r.alternatives, price: r.price, promo: r.promo, stock: r.stock, confidence: r.confidence });
+      continue;
+    }
+    if (PROBLEM_RE.test(t)) out.problems.push(seg.slice(0, 160));
+  }
+  const confs = out.items.map((i) => i.confidence);
+  out.confidence = confs.length ? Math.min(...confs) : out.payPromos.length || out.problems.length ? 1 : 0;
+  return out;
+}
+
+/** Emparejamiento de una línea de ticket o cartel: por código de barras o, si no lo hay, por similitud de la descripción. */
+export function matchLine(desc) {
+  const code = String(desc || '').match(/\b(\d{8}|\d{12,14})\b/);
+  if (code && Cat.product(code[1])) return { product: Cat.product(code[1]), by: 'código de barras', confidence: 1 };
+  const r = interpret(desc);
+  return r.product && r.confidence >= 0.45 ? { product: r.product, by: 'similitud de la descripción', confidence: r.confidence } : { product: null, by: null, confidence: 0 };
+}

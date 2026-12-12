@@ -571,3 +571,26 @@ dialog { color: var(--ink); }
 .cal-cell { vertical-align: top; min-width: 90px; }
 .cal-item { font-size: 0.78rem; border-radius: 6px; padding: 2px 4px; margin-bottom: 2px; background: var(--surface-2); }
 .cal-item.mine { font-weight: 700; border: 1px solid var(--accent); }
+
+/* CU-06 Aportar datos: canales y borrador */
+.channel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.6rem; }
+.channel { display: flex; flex-direction: column; align-items: center; gap: 0.35rem; padding: 0.9rem 0.6rem; border-radius: 14px; border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; min-height: 84px; text-align: center; }
+.channel.active { border-color: var(--brand, #0b6e99); background: color-mix(in srgb, var(--brand, #0b6e99) 10%, var(--surface)); }
+.channel:disabled { opacity: 0.45; cursor: not-allowed; }
+.draft-items { list-style: none; padding: 0; margin: 0.4rem 0; display: grid; gap: 0.6rem; }
+.draft-item { border: 1px solid var(--line); border-radius: 12px; padding: 0.6rem; display: grid; gap: 0.4rem; }
+.warn-text { color: var(--warn); }
+/* CU-03: pestañas por día en celulares; tabla comercio × día en pantallas grandes */
+.day-tabs { display: flex; gap: 0.3rem; overflow-x: auto; padding-bottom: 0.3rem; }
+.only-wide { display: none; }
+.only-narrow { display: block; }
+@media (min-width: 760px) { .only-wide { display: block; } .only-narrow { display: none; } }
+/* CU-05: secciones del perfil con resumen */
+.section-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.6rem; }
+.section-item { width: 100%; display: flex; align-items: center; gap: 0.8rem; padding: 0.8rem; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.section-item span { flex: 1; display: flex; flex-direction: column; }
+.section-item small { color: var(--muted, #666); }
+.excl-group { margin: 0.4rem 0; }
+.badge-bad { background: var(--bad-soft); color: var(--bad); border-radius: 8px; padding: 0 0.4rem; font-size: 0.8em; }
+.unsaved { color: var(--warn); font-weight: 600; font-size: 0.9em; }
+.unsaved[hidden] { display: none; }

@@ -1,4 +1,4 @@
-// CU-03 Optimizar Compra (día, comercio y medios de pago) — extendido por CU-04 en EP_ResultadosCalculados.
+// CU-03 Optimizar Compra — extendido por CU-04 en el punto de extensión EP_AhorroPorMarcas (paso 8).
 import { HELP } from '../ui/help.js';
 import { h, icon, clear } from '../ui/dom.js';
 import { pageHeader, card, empty, toast, modal, segmented, chip, spinner, steps, field } from '../ui/components.js';
@@ -23,14 +23,15 @@ export async function render({ query }) {
   const st = {
     listId: query.get('lista') && L.getList(query.get('lista')) ? query.get('lista') : lists[0].id,
     radiusKm: profile.prefs.radiusKm || 3,
-    daysMode: 'week',
+    daysMode: 'one',
+    oneDay: new Date().getDay(),
     usePayments: profile.payments.length > 0,
     multi: false,
     splitDays: false,
-    maxStores: profile.prefs.maxStores ?? 3,
+    maxStores: Math.min(3, profile.prefs.maxStores ?? 3),
     maxKm: profile.prefs.maxKm ?? 10,
     costPerKm: profile.prefs.costPerKm ?? 250,
-    excludedItems: [], // A-3: productos quitados para recalcular (no modifica la lista)
+    excludedItems: [], // A-2: productos quitados para recalcular (lista temporal; la guardada no cambia)
   };
 
   const results = h('div', { class: 'results', 'aria-live': 'polite' });
@@ -41,17 +42,23 @@ export async function render({ query }) {
   const radiusOut = h('output', {}, `${st.radiusKm} km`);
   const radius = h('input', { type: 'range', min: 1, max: 15, step: 1, value: st.radiusKm, class: 'range', 'aria-label': 'Radio en kilómetros', oninput: (e) => ((st.radiusKm = Number(e.target.value)), (radiusOut.textContent = `${st.radiusKm} km`)) });
   const hasMyDays = profile.availability.buy.length > 0;
+  const daySel = h('select', { class: 'input', 'aria-label': 'Día a evaluar', onchange: (e) => (st.oneDay = Number(e.target.value)) }, [0, 1, 2, 3, 4, 5, 6].map((k) => {
+    const d = (new Date().getDay() + k) % 7;
+    return h('option', { value: d, selected: d === st.oneDay }, k === 0 ? `Hoy (${DAYS[d].toLowerCase()})` : k === 1 ? `Mañana (${DAYS[d].toLowerCase()})` : DAYS[d]);
+  }));
+  const daySelBox = h('div', {}, field('Día', daySel, null, 'Hoy u otro día de los próximos siete; se aplican las promociones vigentes en esa fecha.'));
   const daysSeg = segmented('days', [
-    { value: 'today', label: 'Hoy', tip: 'Calcula sólo con las promociones de hoy' },
-    { value: 'mine', label: 'Mis días', tip: 'Usa los días para comprar que cargaste en tu perfil' },
+    { value: 'one', label: 'Un día', tip: 'Hoy u otro día: muestra el listado de comercios ordenado por ahorro' },
+    { value: 'mine', label: 'Mis días', tip: 'Los días para comprar de tu perfil: compara los comercios en esos días' },
     { value: 'week', label: 'Toda la semana', tip: 'Compara los 7 días y te dice cuál conviene («la mejor ola»)' },
   ], st.daysMode, (v) => {
-    if (v === 'mine' && !hasMyDays) toast('No cargaste días disponibles en tu perfil; se usará toda la semana', 'info', 5000);
+    if (v === 'mine' && !hasMyDays) toast('No cargaste días para comprar en tu perfil; se usará toda la semana', 'info', 5000);
     st.daysMode = v;
+    daySelBox.hidden = v !== 'one';
   });
   const payChk = h('input', { type: 'checkbox', checked: st.usePayments, disabled: !profile.payments.length, onchange: (e) => (st.usePayments = e.target.checked) });
 
-  // A-2: opciones del reparto
+  // A-1: opciones del reparto (máximo 3 comercios)
   const num = (value, min, max, step, onChange, label) => h('input', { type: 'number', class: 'input', min, max, step, value, inputmode: 'decimal', 'aria-label': label, onchange: (e) => onChange(Math.min(max, Math.max(min, Number(e.target.value) || min))) });
   const splitOpts = h(
     'div',
@@ -59,7 +66,7 @@ export async function render({ query }) {
     h(
       'div',
       { class: 'grid3' },
-      field('Máximo de comercios', num(st.maxStores, 2, 5, 1, (v) => (st.maxStores = v), 'Máximo de comercios'), null, 'Cantidad máxima de comercios a visitar (contando cada visita si repartís también en días).'),
+      field('Máximo de comercios (hasta 3)', num(Math.min(3, st.maxStores), 2, 3, 1, (v) => (st.maxStores = v), 'Máximo de comercios'), null, 'Cantidad máxima de comercios a visitar, hasta 3 (contando cada visita si repartís también en días).'),
       field('Distancia máxima a recorrer (km)', num(st.maxKm, 1, 60, 1, (v) => (st.maxKm = v), 'Distancia máxima'), null, 'Kilómetros totales del recorrido: salida desde tu ubicación, paso por cada comercio y regreso.'),
       field('Costo de traslado por km ($)', num(st.costPerKm, 0, 5000, 50, (v) => (st.costPerKm = v), 'Costo por km'), null, 'Cuánto te «cuesta» cada km recorrido. Se suma al total para decidir si conviene ir a un comercio más.')
     ),
@@ -80,26 +87,27 @@ export async function render({ query }) {
 
   async function run(askLocation) {
     clear(results).append(spinner('Calculando la mejor ola…'));
-    // Pasos 2-3 (A-1 manual)
+    // Paso 2: obtener la ubicación (SF-01)
     if (askLocation || !lastPoint) {
       try {
         lastPoint = await loc.resolve();
       } catch (e) {
-        clear(results).append(h('div', { class: 'card error', role: 'alert' }, h('strong', {}, 'Ubicación no válida'), h('p', {}, e.message), steps('CU-03 · E-1')));
+        // E-1: SF-01 informa que la ubicación no es válida; vuelve al paso 1
+        clear(results).append(h('div', { class: 'card error', role: 'alert' }, h('strong', {}, 'Ubicación no válida'), h('p', {}, `${e.message} Revisá los parámetros y volvé a buscar.`), steps('CU-03 · E-1')));
         return;
       }
     }
     const list = L.getList(st.listId);
     const items = L.currentItems(list).filter((it) => !st.excludedItems.includes(it.generic));
     if (!items.length) return clear(results).append(empty('alert', 'No quedan productos para calcular', null));
-    const days = st.daysMode === 'today' ? [new Date().getDay()] : st.daysMode === 'mine' && hasMyDays ? profile.availability.buy : [0, 1, 2, 3, 4, 5, 6];
+    const days = st.daysMode === 'one' ? [st.oneDay] : st.daysMode === 'mine' && hasMyDays ? profile.availability.buy : [0, 1, 2, 3, 4, 5, 6];
     profile.prefs.maxStores = st.maxStores;
     profile.prefs.maxKm = st.maxKm;
     profile.prefs.costPerKm = st.costPerKm;
     UD.save('profile').catch(() => {});
     await new Promise((r) => setTimeout(r, 30)); // deja ver el indicador antes del cálculo
     try {
-      // Pasos 4-7 (A-2 si reparte la compra)
+      // Pasos 3 a 6: perfil y topes ya usados, comercios del radio sin excluidos, precios, promociones (R1–R5) e incompletos (A-1 si reparte)
       const res = await E.optimize({ items, point: lastPoint, radiusKm: st.radiusKm, days, usePayments: st.usePayments, payments: profile.payments, memberships: profile.memberships || [], tickets: UD.get('activity').tickets, excluded: profile.excluded, multi: st.multi, splitDays: st.splitDays, maxStores: st.maxStores, maxKm: st.maxKm, costPerKm: st.costPerKm });
       const reps = new Map(await Promise.all(res.ctx.stores.map(async (s) => [s.id, await Cat.reputation(s.id)])));
       showResults(res, items, list, reps);
@@ -116,7 +124,7 @@ export async function render({ query }) {
         'div',
         { class: 'card warn', role: 'alert' },
         h('strong', {}, 'No hay comercios habilitados en el radio'),
-        h('p', {}, 'Podés ampliar el radio, revisar los comercios excluidos en tu perfil' + (lastPoint.source === 'gps' ? ' o, para probar la app, generar sucursales de demostración cerca tuyo.' : '.')),
+        h('p', {}, 'Podés ampliar el radio' + (lastPoint.source === 'gps' ? ' o, para probar la app (demostración), generar sucursales cerca tuyo.' : '.')),
         h(
           'div',
           { class: 'row' },
@@ -146,105 +154,87 @@ export async function render({ query }) {
     results.append(header, excludedNote);
     if (st.multi) return showSplit(res, items, list, reps);
 
-    const dayChoice = { value: 'best' };
-    let view = window.matchMedia('(min-width: 900px)').matches ? 'tabla' : 'mapa';
+    const single = res.days.length === 1;
+    const dayChoice = { value: single ? res.days[0] : 'best' };
     const body = h('div');
-    const chipsRow = h('div', { class: 'chips', role: 'group', 'aria-label': 'Día a comparar' });
-    const viewSeg = segmented('resview', [
-      { value: 'mapa', label: 'Mapa y lista', icon: 'map', tip: 'Comercios en el mapa y lista ordenada por total' },
-      { value: 'tabla', label: 'Tabla comercio × día', icon: 'calendar', tip: 'Todos los totales por comercio y día, como una grilla de tarifas' },
-    ], view, (v) => ((view = v), (chipsRow.hidden = v === 'tabla'), renderBody()));
-    const renderChips = () => {
-      clear(chipsRow);
-      chipsRow.append(chip(h('span', {}, icon('star', { size: 16 }), ' Mejor día de cada comercio'), { title: 'Para cada comercio, muestra el total de su día más conveniente', active: dayChoice.value === 'best', onClick: () => ((dayChoice.value = 'best'), renderChips(), renderBody()) }));
-      for (const d of res.days) {
-        const info = res.byDay.get(d);
-        const isBest = res.bestOverall && res.bestOverall.day === d;
-        chipsRow.append(chip(h('span', {}, `${DAYS_SHORT[d]} `, h('small', {}, info.min != null ? money(info.min) : 's/d'), isBest ? h('b', { class: 'wave-badge', title: 'Mejor día de la semana' }, ' ★') : null), { active: dayChoice.value === d, onClick: () => ((dayChoice.value = d), renderChips(), renderBody()), title: DAYS[d] }));
-      }
-    };
-
     const banner = () => {
       const allComplete = res.ctx.stores.map((s) => res.byStore.get(s.id)).filter(Boolean);
       const worst = Math.max(...allComplete.map((b) => b.total));
-      if (dayChoice.value === 'best' || view === 'tabla') {
-        if (!res.bestOverall) return null;
-        const bs = Cat.store(res.bestOverall.storeId);
-        return h('div', { class: 'banner good' }, icon('wave'), h('div', {}, h('strong', {}, `La mejor ola: ${DAYS[res.bestOverall.day]} en ${bs.name}`), h('span', {}, `${money(res.bestOverall.total)} · ahorrás ${money(worst - res.bestOverall.total)} frente al más caro${benefitsText(res.bestOverall) ? ` · ${benefitsText(res.bestOverall)}` : ''}`)));
-      }
-      const best = res.byDay.get(dayChoice.value).best;
-      return best ? h('div', { class: 'banner' }, icon('calendar'), h('div', {}, h('strong', {}, `El ${DAYS[dayChoice.value].toLowerCase()} conviene ir a ${Cat.store(best.storeId).name}`), h('span', {}, money(best.total)))) : null;
+      if (!res.bestOverall) return null;
+      const bs = Cat.store(res.bestOverall.storeId);
+      return h('div', { class: 'banner good' }, icon('wave'), h('div', {}, h('strong', {}, single ? `Conviene ${bs.name}` : `La mejor ola: ${DAYS[res.bestOverall.day]} en ${bs.name}`), h('span', {}, `${money(res.bestOverall.total)} · ahorrás ${money(worst - res.bestOverall.total)} frente al más caro${benefitsText(res.bestOverall) ? ` · ${benefitsText(res.bestOverall)}` : ''}`)));
+    };
+
+    // Paso 7: mapa con escala verde–rojo (en varios días, el total del mejor día de cada comercio)
+    const mapFor = (day) => {
+      const rows = res.ctx.stores.map((s) => ({ s, b: day === 'best' ? res.byStore.get(s.id) || res.matrix.get(s.id).get(res.days[0]) : res.matrix.get(s.id).get(day) }));
+      const complete = rows.filter((r) => r.b.complete).sort((a, b) => a.b.total - b.b.total || a.s.dist - b.s.dist);
+      const min = complete[0]?.b.total;
+      const max = complete.at(-1)?.b.total;
+      const rank = new Map(complete.map((r, i) => [r.s.id, i + 1]));
+      const markers = rows.map(({ s, b }) => ({ id: s.id, lat: s.lat, lng: s.lng, name: shortName(s), incomplete: !b.complete, missing: b.missing.length, fill: b.complete ? E.priceColor(b.total, min, max).color : null, label: rank.get(s.id), order: rank.get(s.id) ? 1000 - rank.get(s.id) : 0, title: b.complete ? `${rank.get(s.id)}. ${s.name}: ${money(b.total)}` : `${s.name}: faltan ${b.missing.length} producto(s)` }));
+      return { rows, complete, min, max, rank, el: h('div', {}, svgMap({ center: lastPoint, radiusKm: st.radiusKm, markers, labels: 'top', onSelect: (id) => openDetail(id, day === 'best' ? undefined : day), caption: 'Verde: más barato · Rojo: más caro · «!»: faltan productos (no comparable) · tocá un punto para ver su detalle' }), legend(min, max)) };
+    };
+
+    // Un solo día: listado de comercios ordenado por ahorro
+    const storeList = (day) => {
+      const m = mapFor(day);
+      const incomplete = m.rows.filter((r) => !r.b.complete).sort((a, b) => a.b.missing.length - b.b.missing.length || a.s.dist - b.s.dist);
+      const table = h('ol', { class: 'res-list' });
+      if (!m.complete.length) table.append(h('li', { class: 'notice' }, icon('alert'), 'Ningún comercio tiene todos los productos. Revisá los faltantes y recalculá sin ellos.'));
+      for (const { s, b } of m.complete) table.append(h('li', {}, storeCard(s, b, m, day === 'best')));
+      for (const { s, b } of incomplete) table.append(h('li', {}, incompleteCard(s, b)));
+      return h('div', {}, m.el, table);
+    };
+    const storeCard = (s, b, m, showDay) => {
+      const col = E.priceColor(b.total, m.min, m.max);
+      const saving = m.max - b.total;
+      const rep = reps.get(s.id);
+      return h(
+        'button',
+        { class: 'res-row', onclick: () => openDetail(s.id, b.day), 'data-tip': 'Ver el detalle de precios, promociones y medio de pago de este comercio' },
+        h('span', { class: 'res-rank', style: { background: col.color } }, String(m.rank.get(s.id))),
+        h('span', { class: 'res-main' }, h('strong', {}, s.name), h('small', {}, `${s.address}${s.barrio ? `, ${s.barrio}` : ''} · ${fmtDistance(s.dist)}${showDay ? ` · mejor día: ${DAYS[b.day]}` : ''}`), h('small', { class: 'res-benefits' }, benefitsText(b) || 'Sin promociones ni descuentos aplicables', ` · reputación ${rep.score}/100`)),
+        h('span', { class: 'res-total' }, h('strong', {}, money(b.total)), h('small', { class: saving > 0 ? 'good' : 'muted' }, saving > 0 ? `${col.t < 0.01 ? '▼ ' : ''}ahorro ${money(saving)} · ${E.pctFmt((saving / m.max) * 100, 0)}` : col.t > 0.99 && m.complete.length > 1 ? '▲ el más caro' : '—'))
+      );
+    };
+    const incompleteCard = (s, b) =>
+      h(
+        'button',
+        { class: 'res-row incomplete', onclick: () => openMissing(s, b), 'data-tip': 'Le faltan productos: tocá para verlos y recalcular sin ellos' },
+        h('span', { class: 'res-rank incomplete', 'aria-hidden': 'true' }, '!'),
+        h('span', { class: 'res-main' }, h('strong', {}, s.name), h('small', {}, `${s.address}${s.barrio ? `, ${s.barrio}` : ''} · ${fmtDistance(s.dist)} · total no comparable`)),
+        h('span', { class: 'res-total' }, h('span', { class: 'bangs', 'aria-label': `Faltan ${b.missing.length} productos` }, '!'.repeat(b.missing.length)), h('small', {}, 'Ver faltantes'))
+      );
+
+    // Varios días: comparación por días (pantallas grandes: tabla comercio × día; celulares: pestañas por día con tarjetas)
+    const dayTabs = () => {
+      const wrap = h('div', { class: 'only-narrow' });
+      const tabs = h('div', { class: 'day-tabs', role: 'tablist', 'aria-label': 'Día a comparar' });
+      const cards = h('div');
+      let cur = res.bestOverall?.day ?? res.days[0];
+      const draw = () => {
+        clear(tabs);
+        for (const d of res.days) {
+          const info = res.byDay.get(d);
+          const isBest = res.bestOverall && res.bestOverall.day === d;
+          tabs.append(chip(h('span', {}, `${DAYS_SHORT[d]} `, h('small', {}, info.min != null ? money(info.min) : 's/d'), isBest ? h('b', { class: 'wave-badge', title: 'Mejor día' }, ' ★') : null), { active: cur === d, title: DAYS[d], onClick: () => ((cur = d), draw()) }));
+        }
+        const m = mapFor(cur);
+        clear(cards).append(h('ol', { class: 'res-list' }, m.complete.map(({ s, b }) => h('li', {}, storeCard(s, b, m, false))), m.rows.filter((r) => !r.b.complete).map(({ s, b }) => h('li', {}, incompleteCard(s, b)))));
+      };
+      draw();
+      wrap.append(tabs, cards);
+      return wrap;
     };
 
     const renderBody = () => {
       clear(body).append(banner());
-      if (view === 'tabla') return body.append(matrixTable(res, reps, (storeId, day) => openDetail(storeId, day)));
-      const isBest = dayChoice.value === 'best';
-      const rows = res.ctx.stores.map((s) => ({ s, b: isBest ? res.byStore.get(s.id) || res.matrix.get(s.id).get(res.days[0]) : res.matrix.get(s.id).get(dayChoice.value) }));
-      const complete = rows.filter((r) => r.b.complete).sort((a, b) => a.b.total - b.b.total || a.s.dist - b.s.dist);
-      const incomplete = rows.filter((r) => !r.b.complete).sort((a, b) => a.b.missing.length - b.b.missing.length || a.s.dist - b.s.dist);
-      const min = complete[0]?.b.total;
-      const max = complete.at(-1)?.b.total;
-      if (!complete.length) body.append(h('p', { class: 'notice' }, icon('alert'), 'Ningún comercio tiene todos los productos. Revisá los faltantes y recalculá sin ellos.'));
-      const rank = new Map(complete.map((r, i) => [r.s.id, i + 1]));
-      const markers = rows.map(({ s, b }) => ({
-        id: s.id,
-        lat: s.lat,
-        lng: s.lng,
-        name: shortName(s),
-        incomplete: !b.complete,
-        missing: b.missing.length,
-        fill: b.complete ? E.priceColor(b.total, min, max).color : null,
-        label: rank.get(s.id),
-        order: rank.get(s.id) ? 1000 - rank.get(s.id) : 0,
-        title: b.complete ? `${rank.get(s.id)}. ${s.name}: ${money(b.total)}` : `${s.name}: faltan ${b.missing.length} producto(s)`,
-      }));
-      body.append(svgMap({ center: lastPoint, radiusKm: st.radiusKm, markers, labels: 'top', onSelect: (id) => openDetail(id), caption: 'Verde: más barato · Rojo: más caro · «!»: faltan productos (no comparable) · se muestran los nombres de los mejores; tocá cualquier punto para ver su detalle' }), legend(min, max));
-
-      const table = h('ol', { class: 'res-list' });
-      for (const { s, b } of complete) {
-        const col = E.priceColor(b.total, min, max);
-        const saving = max - b.total;
-        const rep = reps.get(s.id);
-        table.append(
-          h(
-            'li',
-            {},
-            h(
-              'button',
-              { class: 'res-row', onclick: () => openDetail(s.id), 'data-tip': 'Ver el detalle de precios, promociones y medio de pago de este comercio' },
-              h('span', { class: 'res-rank', style: { background: col.color } }, String(rank.get(s.id))),
-              h(
-                'span',
-                { class: 'res-main' },
-                h('strong', {}, s.name),
-                h('small', {}, `${s.address}${s.barrio ? `, ${s.barrio}` : ''} · ${fmtDistance(s.dist)}${isBest ? ` · mejor día: ${DAYS[b.day]}` : ''}`),
-                h('small', { class: 'res-benefits' }, benefitsText(b) || 'Sin promociones ni descuentos aplicables', ` · reputación ${rep.score}/100`)
-              ),
-              h('span', { class: 'res-total' }, h('strong', {}, money(b.total)), h('small', { class: saving > 0 ? 'good' : 'muted' }, saving > 0 ? `${col.t < 0.01 ? '▼ ' : ''}−${money(saving)} · ${E.pctFmt((saving / max) * 100, 0)}` : col.t > 0.99 && complete.length > 1 ? '▲ el más caro' : '—'))
-            )
-          )
-        );
-      }
-      for (const { s, b } of incomplete) {
-        table.append(
-          h(
-            'li',
-            {},
-            h(
-              'button',
-              { class: 'res-row incomplete', onclick: () => openMissing(s, b), 'data-tip': 'Le faltan productos: tocá para verlos y recalcular sin ellos' },
-              h('span', { class: 'res-rank incomplete', 'aria-hidden': 'true' }, '!'),
-              h('span', { class: 'res-main' }, h('strong', {}, s.name), h('small', {}, `${s.address}${s.barrio ? `, ${s.barrio}` : ''} · ${fmtDistance(s.dist)} · total no comparable`)),
-              h('span', { class: 'res-total' }, h('span', { class: 'bangs', 'aria-label': `Faltan ${b.missing.length} productos` }, '!'.repeat(b.missing.length)), h('small', {}, 'Ver faltantes'))
-            )
-          )
-        );
-      }
-      body.append(table);
+      if (single) return body.append(storeList(res.days[0]));
+      body.append(mapFor('best').el, h('div', { class: 'only-wide' }, matrixTable(res, reps, (storeId, day) => openDetail(storeId, day))), dayTabs());
     };
 
-    // Paso 9: detalle de un comercio en su mejor día (o en el día elegido)
+    // Paso 8: detalle de un comercio y día (punto de extensión EP_AhorroPorMarcas)
     const openDetail = (storeId, forcedDay) => {
       const s = res.ctx.stores.find((x) => x.id === storeId);
       const row = res.matrix.get(storeId);
@@ -266,10 +256,10 @@ export async function render({ query }) {
     };
 
     const openMissing = (s, b) => {
-      // A-3: consultar faltantes y recalcular sin ellos
+      // A-2: consultar faltantes y recalcular sin ellos (lista temporal)
       modal({
         title: `Faltantes en ${s.name}`,
-        content: h('div', {}, h('p', {}, 'Este comercio no tiene estos productos (o fueron reportados sin stock), por eso su total no se compara con los demás:'), h('ul', { class: 'missing' }, b.missing.map((m) => h('li', {}, h('span', { class: 'bang' }, '!'), L.itemLabel(m)))), steps('CU-03 · A-3')),
+        content: h('div', {}, h('p', {}, 'Este comercio no tiene estos productos (o fueron reportados sin stock), por eso su total no se compara con los demás:'), h('ul', { class: 'missing' }, b.missing.map((m) => h('li', {}, h('span', { class: 'bang' }, '!'), L.itemLabel(m)))), steps('CU-03 · A-2')),
         actions: [
           { label: 'Cerrar', value: null },
           {
@@ -285,10 +275,8 @@ export async function render({ query }) {
       });
     };
 
-    renderChips();
-    chipsRow.hidden = view === 'tabla';
     renderBody();
-    results.append(viewSeg, chipsRow, body, steps('CU-03 · pasos 1–10 · A-1 · A-3 · A-4 (EP_ResultadosCalculados → CU-04) · E-1 · E-2'));
+    results.append(body, suggestProfile(res), steps('CU-03 · pasos 1–9 · A-2 · A-3 · E-1 · E-2 · EP_AhorroPorMarcas (paso 8)'));
   }
 
   /** Tabla comercio × día: cada celda es el total de la canasta; la mejor celda de cada fila en negrita y la mejor general con ★. */
@@ -335,14 +323,14 @@ export async function render({ query }) {
     );
   }
 
-  // A-2: reparto de la compra en varios comercios (y opcionalmente en días)
+  // A-1: reparto de la compra en varios comercios (y opcionalmente en días)
   function showSplit(res, items, list, reps) {
     const { best, byDay } = res.multi;
     const singleBest = res.bestOverall;
     let plan = best;
     const body = h('div');
     if (!best) {
-      results.append(h('div', { class: 'card warn', role: 'alert' }, h('strong', {}, 'No hay precios para estos productos en los comercios del radio'), h('p', {}, 'Ampliá el radio o revisá en «Precios por producto» qué comercios tienen cada producto.'), steps('CU-03 · A-2')));
+      results.append(h('div', { class: 'card warn', role: 'alert' }, h('strong', {}, 'No hay precios para estos productos en los comercios del radio'), h('p', {}, 'Ampliá el radio o revisá en «Precios por producto» qué comercios tienen cada producto.'), steps('CU-03 · A-1')));
       return;
     }
     const draw = () => {
@@ -350,7 +338,7 @@ export async function render({ query }) {
       const singleDay = !st.splitDays ? res.byDay.get(plan.days[0])?.best : singleBest;
       const net = singleDay ? singleDay.total - plan.total - plan.travel : null;
       if (plan.relaxed)
-        body.append(h('p', { class: 'notice warn', role: 'status' }, icon('alert'), `Ningún reparto entra en ${st.maxKm} km de recorrido: se muestra la mejor compra en un solo comercio (recorrido ${km(plan.km)}). Si querés repartir, aumentá la distancia máxima.`, steps('CU-03 · A-2 · E-3')));
+        body.append(h('p', { class: 'notice warn', role: 'status' }, icon('alert'), `Ninguna combinación respeta el máximo de ${st.maxStores} comercios y ${st.maxKm} km de recorrido: se muestra la mejor compra en un solo comercio (recorrido ${km(plan.km)}).`, steps('CU-03 · E-3')));
       body.append(
         h(
           'div',
@@ -407,7 +395,7 @@ export async function render({ query }) {
       body.append(h('div', { class: 'row end' }, h('button', { class: 'btn btn-primary', onclick: () => basketModal({ title: 'Compra repartida', subtitle: `${plan.parts.length} visita(s) · recorrido ${km(plan.km)}`, parts: plan.parts.map((p) => ({ store: res.ctx.stores.find((s) => s.id === p.storeId), basket: p })), reference: { storeId: plan.parts[0].storeId, day: plan.parts[0].day }, res, items, list, travel: plan.travel, reps }) }, 'Ver detalle completo')));
     };
     draw();
-    results.append(body, steps('CU-03 · A-2 (repartir la compra)'));
+    results.append(body, suggestProfile(res), steps('CU-03 · A-1 (repartir la compra) · E-3'));
   }
 
   function basketModal({ title, subtitle, parts, extra, reference, res, items, list, travel, reps }) {
@@ -458,9 +446,9 @@ export async function render({ query }) {
           tip: 'Propone marcas equivalentes más baratas para tu lista (CU-04). Nada se cambia sin tu aprobación.',
           onClick: async (close) => {
             close();
-            // A-4: punto de extensión EP_ResultadosCalculados -> CU-04
+            // EP_AhorroPorMarcas: CU-04 se inserta aquí; A-3: si actualizó la lista, vuelve al paso 5
             const changed = await openBrandOptimizer({ list, items, ctx: res.ctx, reference });
-            if (changed) run(false); // vuelve al paso 5 con la lista actualizada
+            if (changed) run(false);
           },
         },
         { label: 'Confirmar opción', tip: 'Elegís esta opción: te mostramos cómo llegar a cada comercio', kind: 'primary', onClick: (close) => (close(), confirmOption(parts)) },
@@ -468,7 +456,7 @@ export async function render({ query }) {
     });
   }
 
-  // Paso 10: confirmar la opción y ver cómo llegar
+  // Paso 9: confirmar la opción y ver cómo llegar
   function confirmOption(parts) {
     modal({
       title: 'Opción confirmada',
@@ -480,7 +468,7 @@ export async function render({ query }) {
           { class: 'menu plain' },
           parts.map((p) => h('li', {}, h('div', { class: 'row space' }, h('span', {}, h('strong', {}, p.store.name), h('small', { class: 'block muted' }, `${DAYS[p.basket.day]} · ${p.store.address}${p.store.barrio ? `, ${p.store.barrio}` : ''} · ${money(p.basket.total)}`)), h('a', { class: 'btn btn-ghost btn-sm', href: `https://www.openstreetmap.org/directions?route=${lastPoint.lat}%2C${lastPoint.lng}%3B${p.store.lat}%2C${p.store.lng}`, target: '_blank', rel: 'noopener noreferrer', 'data-tip': 'Abre el recorrido en OpenStreetMap' }, icon('map', { size: 16 }), 'Cómo llegar'))))
         ),
-        steps('CU-03 · paso 10')
+        steps('CU-03 · paso 9')
       ),
       actions: [{ label: 'Listo', kind: 'primary', value: true }],
     });
@@ -493,15 +481,49 @@ export async function render({ query }) {
     card(
       field('Lista', listSel, null, 'La lista de compras sobre la que se calcula. Podés crear o editar listas en «Listas».'),
       h('div', { class: 'field', 'data-tip': 'Sólo se consideran comercios a esta distancia o menos de tu ubicación' }, h('span', { class: 'field-label' }, 'Radio: ', radiusOut), radius),
-      h('fieldset', { class: 'fieldset' }, h('legend', {}, 'Días a evaluar'), daysSeg, !hasMyDays ? h('small', { class: 'hint' }, h('a', { href: '#/perfil' }, 'Cargá tus días disponibles'), ' para usar «Mis días».') : null),
-      h('label', { class: 'check', 'data-tip': 'Suma los reintegros de bancos y billeteras que tengas cargados (respetando topes y días)' }, payChk, h('span', {}, `Aplicar descuentos de mis medios de pago (${profile.payments.length})`, !profile.payments.length ? h('small', { class: 'hint' }, ' — ', h('a', { href: '#/perfil' }, 'cargalos en tu perfil')) : null)),
+      h('fieldset', { class: 'fieldset' }, h('legend', {}, 'Días a evaluar'), daysSeg, daySelBox, !hasMyDays ? h('small', { class: 'hint' }, h('a', { href: '#/perfil?s=disponibilidad' }, 'Cargá tus días para comprar'), ' para usar «Mis días».') : null),
+      h('label', { class: 'check', 'data-tip': 'Aplica el mejor descuento de bancos y billeteras de tu perfil (respetando días, compra mínima y topes); el efectivo siempre está disponible' }, payChk, h('span', {}, `Usar mis medios de pago (${profile.payments.length})`, !profile.payments.length ? h('small', { class: 'hint' }, ' — sin medios cargados se considera efectivo') : null)),
       h('label', { class: 'check', 'data-tip': 'En vez de un solo comercio, reparte cada producto donde conviene, respetando un máximo de comercios y de km' }, multiChk, h('span', {}, 'Repartir la compra en varios comercios', h('small', { class: 'hint block' }, 'Con máximo de comercios y de km a recorrer; opcionalmente también en distintos días.'))),
       splitOpts,
       loc.el,
-      profile.excluded.length ? h('p', { class: 'muted small' }, `Se omiten ${profile.excluded.length} cadena(s)/sucursal(es) excluidas en tu perfil.`) : null,
+      profile.excluded.length ? h('p', { class: 'muted small' }, `Se respetan ${profile.excluded.length} exclusión(es) de tu perfil (cadenas, sucursales, marcas o productos).`) : null,
       goBtn
     ),
     results
+  );
+}
+
+/**
+ * RNF-18 perfil progresivo: sugiere cargar un medio de pago o un programa de socios sólo cuando en los comercios
+ * de los resultados hay promociones que los aprovecharían.
+ */
+function suggestProfile(res) {
+  const profile = UD.get('profile');
+  const issuers = new Set(profile.payments.map((p) => p.issuer));
+  const mems = new Set(profile.memberships || []);
+  const pay = new Map();
+  const memb = new Map();
+  const today = new Date();
+  for (const s of res.ctx.stores.slice(0, 30))
+    for (const p of res.ctx.promosByStore.get(s.id) || []) {
+      if (p.until && p.until < today.toISOString().slice(0, 10)) continue;
+      if (PR.isPayment(p) && p.issuer !== 'Efectivo' && !issuers.has(p.issuer) && (!pay.has(p.issuer) || pay.get(p.issuer).pct < p.pct)) pay.set(p.issuer, p);
+      if (p.membership && !mems.has(p.membership)) memb.set(p.membership, p);
+    }
+  if (!pay.size && !memb.size) return null;
+  const topPay = [...pay.values()].sort((a, b) => b.pct - a.pct).slice(0, 3);
+  return h(
+    'div',
+    { class: 'notice' },
+    icon('info'),
+    h(
+      'span',
+      {},
+      topPay.length ? `En estos comercios hay promociones de ${topPay.map((p) => `${p.issuer} (hasta ${p.pct} %)`).join(', ')}. Si tenés alguno de esos medios, ` : '',
+      memb.size ? `${topPay.length ? 'y si sos socio de ' : 'Hay promociones para socios de '}${[...memb.keys()].slice(0, 3).join(', ')}, ` : '',
+      h('a', { href: '#/perfil?s=pagos' }, 'agregalo a tu perfil'),
+      ' para que se apliquen en la búsqueda.'
+    )
   );
 }
 

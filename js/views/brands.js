@@ -1,4 +1,4 @@
-// CU-04 Optimizar Marcas de la Lista (ahorro objetivo / modo experto). Extiende CU-03 en EP_ResultadosCalculados.
+// CU-04 Optimizar Marcas de la Lista (ahorro objetivo / modo experto). Extiende CU-03 en el punto de extensión EP_AhorroPorMarcas (paso 8).
 import { h, icon, clear } from '../ui/dom.js';
 import { modal, toast, segmented, steps, field } from '../ui/components.js';
 import * as E from '../core/engine.js';
@@ -49,7 +49,7 @@ export function openBrandOptimizer({ list, items, ctx, reference }) {
       if (mode === 'expert' && r.unrated.length && !r._skipped) return rateUnrated(r.unrated);
       if (!r.proposal.length) {
         // E-1
-        clear(body).append(h('div', { class: 'card warn' }, h('strong', {}, 'No hay sustituciones que ahorren'), h('p', {}, mode === 'expert' ? 'Dentro de la tolerancia de gamas elegida no hay marcas más baratas.' : 'No hay marcas equivalentes más baratas en este comercio.')), h('div', { class: 'row end' }, h('button', { class: 'btn', onclick: step1 }, 'Cambiar criterio'), h('button', { class: 'btn btn-primary', onclick: () => m.close() }, 'Volver a resultados')), steps('CU-04 · E-1'));
+        clear(body).append(h('div', { class: 'card warn' }, h('strong', {}, 'No hay sustituciones que ahorren'), h('p', {}, mode === 'expert' ? 'Dentro de la tolerancia de gamas elegida no hay marcas más baratas.' : 'No hay marcas equivalentes más baratas en este comercio.')), h('div', { class: 'row end' }, h('button', { class: 'btn btn-primary', onclick: () => m.close() }, 'Volver a resultados')), steps('CU-04 · E-1'));
         return;
       }
       showProposal(r);

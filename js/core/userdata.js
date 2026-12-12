@@ -9,7 +9,7 @@ const DEFAULTS = {
   profile: () => ({
     payments: [],
     memberships: [],
-    availability: { buy: [], receive: [], verify: [], slots: {} },
+    availability: { buy: [], verify: [], slots: {} },
     verifier: { enabled: false, consentAt: null },
     excluded: [],
     tiers: {},

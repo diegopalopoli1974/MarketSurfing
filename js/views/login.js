@@ -1,4 +1,4 @@
-// Ingreso, registro, recuperación y restauración de copia (todo local).
+// SF-02 Iniciar Sesión (más registro, recuperación y restauración de copia; todo local). Bloqueo de 15 min tras 5 intentos fallidos.
 import { h, icon, clear } from '../ui/dom.js';
 import { toast, modal, field, setBusy } from '../ui/components.js';
 import * as Auth from '../core/auth.js';

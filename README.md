@@ -18,26 +18,25 @@ Todo funciona **dentro del dispositivo** (celular o notebook): cuentas, base de 
 Funciona igual que en el celular: abrí la dirección publicada con Chrome, Edge, Firefox o Safari. En Chrome/Edge podés instalarla con el ícono **Instalar** de la barra de direcciones y queda como una aplicación más. En pantallas anchas el menú pasa a una barra lateral.
 
 - Cada navegador y cada equipo tiene su propia base local: las cuentas del celular no aparecen en la notebook. Para llevar tus datos usá **Seguridad y cuenta → Descargar copia de seguridad cifrada** y, en el otro equipo, **Restaurar copia** en la pantalla de ingreso.
-- El GPS de una notebook suele ser impreciso: conviene usar la ubicación manual (por ejemplo «Bouchard 2855, Caseros»). El reporte en góndola necesita estar a menos de 50 m del local, así que normalmente se hace desde el celular.
+- El GPS de una notebook suele ser impreciso: conviene usar la ubicación manual (por ejemplo «Bouchard 2855, Caseros»). Los aportes por voz, texto o cartel necesitan estar dentro de la geocerca de 150 m de la sucursal, así que normalmente se hacen desde el celular.
 - Para probarla sin publicarla: `python3 -m http.server 8080` dentro de la carpeta y abrir `http://localhost:8080`.
 
 ## Qué incluye (trazabilidad con el TP)
 
-| CU | Pantalla | Notas de implementación |
+| CU / SF | Pantalla | Notas de implementación |
 |---|---|---|
-| CU-01 Gestionar Listas | Listas | Cada guardado (nombre, productos, cantidades o marcas) crea una versión; selector de marca por ítem con «Cualquier marca» (A-2); disponibilidad por producto; historial y restauración (A-3); aviso de cambios sin guardar (A-4); baja lógica (A-1) |
-| CU-02 Consultar Precios de un Producto | Más → Precios por producto (o desde un ítem de una lista) | Todos los comercios con precio registrado, ordenados por precio, con promoción, fecha y fuente; en un radio o en todo el catálogo |
-| CU-03 Optimizar Compra | Buscar | Hoy / Mis días / Toda la semana, medios de pago; mapa con calles y nombres, lista con ofertas y medio de pago aplicados, tabla comercio × día; reparto con máximo de comercios y de km, opcionalmente en días (A-2), y si no entra en la distancia, la mejor compra en un solo comercio; recalcular sin faltantes (A-3) |
-| CU-04 Optimizar Marcas | Buscar → detalle → «Ahorrar más…» | Ahorro objetivo (mínimo de cambios) y modo experto por gamas; nunca aplica sin aprobación; los cambios aprobados se guardan juntos como una sola versión nueva de la lista |
-| CU-05 Perfil de compra | Más → Mi perfil | Medios de pago (emisor, tipo y red; nunca números), programas de socios, disponibilidad, comercios excluidos con motivo, gamas personales, consentimiento de Colaborador (A-1) |
-| CU-06 Reportar en góndola | Más → Reportar en góndola | Geocerca de 50 m por GPS, dictado, intérprete local; promociones vistas se aplican 7 días; precio fuera de rango se confirma y no suma puntos; incidencias → reputación visible en resultados |
-| CU-07 Ticket por OCR | Más → Cargar ticket | Promoción y descuento por línea, medio de pago y su descuento; auditoría (CUIT, ítems − descuentos = total, ≤ 30 días, huella anti duplicado); registro personal para «Mis compras» |
-| CU-08 Sincronizar | Más → Sincronizar (administrador) | Adaptadores (demo y archivo SEPA/Precios Claros .zip/.csv), versiones inmutables, cuarentena ante errores, planificador diario al abrir la app con aviso al Administrador si una fuente queda desactualizada |
-| CU-09 Reportes | Reportes | Índice base 100 por marca con explicación y ejemplo, variación por rubro, mapa de promociones; «Mis compras»: gasto, promociones aprovechadas y beneficio por medio de pago |
-| CU-10 Cargar catálogo manual | Más → Cargar comercios, productos y precios | Carga de precio con alta en el momento de comercio (A-1) o producto (A-2) inexistentes; «Mis cargas» (A-3); agregar una promoción al precio (A-4 → CU-13) |
-| CU-11 Asignar nivel | Seguridad y cuenta → Cuentas y roles | Sólo Administrador; su propio rol no puede modificarse (E-1) |
-| CU-12 Consultar Promociones | Más → Promociones | Calendario cadena × día de promociones de medios de pago y listado de promociones de los comercios, con todos sus datos y si el usuario puede usarlas |
-| CU-13 Gestionar Promociones | Más → Gestionar promociones (o desde CU-10, A-4) | Alta, modificación y baja con todos los campos del modelo (sección 4.6 del TP); extiende CU-10 en EP_PrecioRegistrado |
+| SF-01 Obtener Ubicación | Control de ubicación (en Precios, Buscar, Reportes) | GPS o dirección (geocodificación); E-1 ubicación no válida; las coordenadas se descartan tras su uso (RNF-03) |
+| SF-02 Iniciar Sesión | Ingreso | Contraseña o biometría; 5 intentos fallidos seguidos bloquean 15 min, con aviso de intentos restantes; código de recuperación; identificador seudónimo |
+| CU-01 Gestionar Listas | Listas | Pasos 1–7; cada guardado es una versión con fecha y motivo; baja (A-1); restaurar como versión nueva, motivo «restauración» (A-2); selector de marca con equivalentes con precio y «cualquier marca», sin excluidas (A-3); validación (E-1) |
+| CU-02 Consultar Precios de un Producto | Precios por producto | Radio por SF-01 o «Todos los comercios» (A-1); orden por precio de hoy (R1–R4); E-1 ubicación; E-2 sin precios: ampliar radio, todos los comercios o «cualquier marca»; respeta exclusiones |
+| CU-03 Optimizar Compra | Buscar | Un día (hoy u otro), «Mis días» o toda la semana; un día: mapa y listado; varios días: tabla comercio × día (pantalla ancha) o pestañas por día (celular); repartir en hasta 3 comercios (A-1, E-3); recalcular sin faltantes (A-2); vuelta desde CU-04 (A-3); perfil progresivo (RNF-18) |
+| CU-04 Optimizar Marcas | Buscar → detalle → «Ahorrar más…» (EP_AhorroPorMarcas, paso 8) | Ahorro objetivo y modo experto por gamas (A-1 gamas sin calificar); nada aprobado (A-2); sin propuestas (E-1); nunca propone marcas excluidas; una sola versión nueva con motivo «cambio de marca» |
+| CU-05 Gestionar Perfil | Más → Mi perfil | Secciones con resumen; agregar, modificar o quitar; guardar con validación (E-1) y confirmación; medios de pago y socios (nunca números), disponibilidad, exclusiones (cadenas, sucursales, marcas, productos de una marca, marca por categoría), gamas; «Colaboración» (A-1) |
+| CU-06 Aportar Datos de Mercado | Más → Aportar datos | Voz/texto, foto de cartel, ticket (A-1, sin geocerca) y carga manual (A-2, nivel 2 o Administrador); geocerca de 150 m (E-1); contenido ilegible (E-2); borrador revisable (paso 9); inválido (E-3); fuera de rango confirmado sin puntos (A-3); promociones con su vigencia o 7 días |
+| CU-07 Consultar Promociones | Promociones | Calendario cadena × día de medios de pago y promociones de los comercios con todos sus datos; cambiar filtros (A-1); sin resultados (E-1) |
+| CU-08 Consultar Reportes | Reportes | Índice por marca; índice de una sucursal o cadena sobre la canasta general o una lista propia; indicadores de la zona (variación por rubro y mapa de promociones); muestra insuficiente (A-1); «Mis compras» (A-2); E-1 ubicación; E-2 sin tickets |
+| CU-09 Sincronizar Fuentes | Más → Sincronizar fuentes (Administrador) | Recorrido por fuente; reintentos con espera creciente y fuente desactualizada (E-1); cuarentena de lotes corruptos (E-2); versiones nuevas sin sobrescribir; el Planificador la ejecuta una vez por día |
+| CU-10 Administrar Colaboración | Más → Administración (Administrador) | «Cuentas y niveles» (el propio nivel no puede cambiarse, E-1); «Aportes» (A-1): recientes y dudosos, baja con motivo, deja de usarse, descuenta puntos y conserva el registro |
 
 ### Promociones (`js/core/promos.js`)
 
@@ -47,16 +46,16 @@ Modelo y reglas de aplicación idénticos a la sección 4.6 del TP: promociones 
 
 | Rol | Puede |
 |---|---|
-| Comprador | Listas, precios por producto, búsqueda, marcas, perfil, reportes |
-| Colaborador nivel 1 | Además: cargar tickets (CU-07) y reportar en góndola (CU-06). Se obtiene aceptando el rol desde *Mi perfil → Disponibilidad → Días para colaborar* |
-| Colaborador nivel 2 | Además: cargar comercios, productos y precios a mano (CU-10). Lo otorga el Administrador en *Seguridad y cuenta → Cuentas y roles* |
-| Administrador | Todo, más sincronización (CU-08) y asignación de niveles (CU-11). Es la primera cuenta creada en el dispositivo |
+| Comprador | Listas, precios por producto, búsqueda, marcas, perfil, promociones, reportes |
+| Colaborador nivel 1 | Además: aportar por voz o texto, foto de cartel y ticket (CU-06). Se obtiene aceptándolo en *Mi perfil → Colaboración* |
+| Colaborador nivel 2 | Además: carga manual de cadenas, sucursales, productos, precios y promociones (CU-06, A-2). Lo asigna el Administrador (CU-10) |
+| Administrador | Todo, más sincronización (CU-09) y administración de la colaboración (CU-10). Es la primera cuenta creada en el dispositivo |
 
 ### Ayuda en pantalla
 
 Cada pantalla tiene un botón **?** que explica qué hace y cómo usarla; los campos con **ⓘ** muestran una explicación ampliada, y en la notebook los botones, campos y tarjetas muestran un aviso al pasar el mouse.
 
-Cada pantalla muestra una etiqueta discreta con los pasos de la especificación que implementa (por ejemplo `CU-03 · pasos 1–10 · A-1 · A-3`).
+Cada pantalla muestra una etiqueta discreta con los pasos de la especificación que implementa (por ejemplo `CU-03 · pasos 1–9 · A-1 · A-2 · A-3`).
 
 ### Adaptaciones por ser 100 % local
 

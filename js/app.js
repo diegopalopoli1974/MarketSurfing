@@ -13,26 +13,26 @@ const app = document.getElementById('app');
 
 const routes = {
   '': () => import('./views/home.js'),
-  listas: () => import('./views/lists.js'),
-  buscar: () => import('./views/search.js'),
-  perfil: () => import('./views/profile.js'),
-  gondola: () => import('./views/gondola.js'),
-  ticket: () => import('./views/ticket.js'),
-  sync: () => import('./views/sync.js'),
-  reportes: () => import('./views/reports.js'),
-  ajustes: () => import('./views/settings.js'),
-  precios: () => import('./views/prices.js'),
-  catalogo: () => import('./views/catalog.js'),
-  promociones: () => import('./views/promos.js'),
-  'gestionar-promociones': () => import('./views/promoadmin.js'),
+  listas: () => import('./views/lists.js'), // CU-01
+  precios: () => import('./views/prices.js'), // CU-02
+  buscar: () => import('./views/search.js'), // CU-03 (extendido por CU-04)
+  perfil: () => import('./views/profile.js'), // CU-05
+  aportar: () => import('./views/aportar.js'), // CU-06
+  promociones: () => import('./views/promos.js'), // CU-07
+  reportes: () => import('./views/reports.js'), // CU-08
+  sync: () => import('./views/sync.js'), // CU-09
+  administracion: () => import('./views/admin.js'), // CU-10
+  ajustes: () => import('./views/settings.js'), // seguridad de la cuenta (SF-02)
 };
+// rutas de versiones anteriores
+const LEGACY = { gondola: 'aportar', ticket: 'aportar?canal=ticket', catalogo: 'aportar?canal=manual', 'gestionar-promociones': 'aportar?canal=manual' };
 
 const NAV = [
   { r: '', label: 'Inicio', icon: 'home', tip: 'Pantalla principal' },
   { r: 'listas', label: 'Listas', icon: 'list', tip: 'Tus listas de compras' },
-  { r: 'buscar', label: 'Buscar', icon: 'wave', tip: 'Dónde y cuándo conviene comprar una lista' },
-  { r: 'reportes', label: 'Reportes', icon: 'chart', tip: 'Inflación por marca, por rubro y mapa de promociones' },
-  { r: 'mas', label: 'Más', icon: 'layers', tip: 'Precios por producto, perfil, funciones de Colaborador y seguridad' },
+  { r: 'buscar', label: 'Buscar', icon: 'wave', tip: 'Dónde, cuándo y con qué medio de pago conviene comprar una lista' },
+  { r: 'reportes', label: 'Reportes', icon: 'chart', tip: 'Índices de precios, indicadores de la zona y tus estadísticas de compra' },
+  { r: 'mas', label: 'Más', icon: 'layers', tip: 'Precios por producto, promociones, perfil, aportes y administración' },
 ];
 
 function parseHash() {
@@ -69,16 +69,14 @@ function renderNav() {
 
 function openMore() {
   const items = [
-    { href: '#/precios', icon: 'search', label: 'Precios por producto', sub: 'Qué comercios tienen un producto y a cuánto · CU-02' },
-    { href: '#/promociones', icon: 'card', label: 'Promociones', sub: 'Bancos, billeteras y ofertas de los comercios, con días, topes y condiciones · CU-12' },
-    { href: '#/perfil', icon: 'user', label: 'Mi perfil de compra', sub: 'Medios de pago y socios, días, comercios y gamas · CU-05' },
-    !collabLevel() ? { href: '#/perfil?s=dias', icon: 'mic', label: 'Sumarme como Colaborador', sub: 'Para cargar tickets y reportar en góndola' } : null,
-    collabLevel() >= 1 ? { href: '#/gondola', icon: 'mic', label: 'Reportar en góndola', sub: 'CU-06 · Colaborador' } : null,
-    collabLevel() >= 1 ? { href: '#/ticket', icon: 'ticket', label: 'Cargar ticket', sub: 'CU-07 · Colaborador' } : null,
-    collabLevel() >= 2 ? { href: '#/catalogo', icon: 'store', label: 'Cargar comercios, productos y precios', sub: 'CU-10 · Colaborador nivel 2' } : null,
-    collabLevel() >= 2 ? { href: '#/gestionar-promociones', icon: 'star', label: 'Gestionar promociones', sub: 'CU-13 · alta, modificación y baja · Colaborador nivel 2' } : null,
-    isAdmin() ? { href: '#/sync', icon: 'sync', label: 'Sincronizar precios', sub: 'Demo o archivo Precios Claros · CU-08 · Administrador' } : null,
-    { href: '#/ajustes', icon: 'shield', label: 'Seguridad y cuenta', sub: isAdmin() ? 'Contraseña, huella, copia y roles de las cuentas' : 'Contraseña, huella y copia de seguridad' },
+    { href: '#/precios', icon: 'search', label: 'Precios por producto', sub: 'Qué comercios tienen un producto y a cuánto' },
+    { href: '#/promociones', icon: 'card', label: 'Promociones', sub: 'Bancos, billeteras y ofertas de los comercios' },
+    { href: '#/perfil', icon: 'user', label: 'Mi perfil', sub: 'Medios de pago, disponibilidad, exclusiones, gamas y colaboración' },
+    !collabLevel() ? { href: '#/perfil?s=colaboracion', icon: 'mic', label: 'Sumarme como Colaborador', sub: 'Para aportar precios, promociones y tickets' } : null,
+    collabLevel() >= 1 ? { href: '#/aportar', icon: 'mic', label: 'Aportar datos', sub: collabLevel() >= 2 ? 'Voz o texto, cartel, ticket o carga manual' : 'Voz o texto, foto de cartel o ticket de compra' } : null,
+    isAdmin() ? { href: '#/administracion', icon: 'shield', label: 'Administración', sub: 'Cuentas y niveles · Aportes' } : null,
+    isAdmin() ? { href: '#/sync', icon: 'sync', label: 'Sincronizar fuentes', sub: 'Ejecución manual de la sincronización' } : null,
+    { href: '#/ajustes', icon: 'lock', label: 'Seguridad y cuenta', sub: 'Contraseña, biometría y copia de seguridad' },
   ].filter(Boolean);
   const sheet = h('dialog', { class: 'sheet', 'aria-label': 'Más opciones' });
   const close = () => {
@@ -142,6 +140,10 @@ async function route() {
   currentHash = location.hash;
   const token = ++renderToken;
   const { route: r, params, query } = parseHash();
+  if (LEGACY[r]) {
+    location.replace(`#/${LEGACY[r]}`);
+    return;
+  }
   const loader = routes[r] || routes[''];
   renderNav();
   try {
@@ -164,12 +166,12 @@ async function enterApp() {
   document.body.classList.add('in-app');
   await route();
   // tareas en segundo plano tras el ingreso
-  // CU-08: el Planificador de tareas sincroniza una vez por día; el Administrador recibe el resultado (E-1: fuente desactualizada)
+  // CU-09: el Planificador de tareas sincroniza una vez por día; el Administrador recibe el resultado (paso 9)
   autoSyncIfDue()
     .then((res) => {
       if (!res || !isAdmin()) return;
       const bad = res.filter((r) => !r.ok);
-      if (bad.length) bad.forEach((r) => toast(`Sincronización automática: ${r.source} quedó desactualizada (lote en cuarentena). ${r.error}`, 'error', 8000));
+      if (bad.length) bad.forEach((r) => toast(`Sincronización automática: ${r.source} quedó desactualizada. ${r.error}`, 'error', 8000));
       else toast(`Sincronización automática completada: ${res.reduce((a, r) => a + (r.changed || 0), 0)} precio(s) actualizados`, 'info', 4000);
     })
     .catch(() => {});

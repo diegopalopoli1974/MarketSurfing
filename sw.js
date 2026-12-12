@@ -1,6 +1,6 @@
 // Service worker de MarketSurfing: la app funciona completa sin conexión.
 // Archivo generado por tools/build-sw.mjs — no editar a mano.
-const VERSION = 'ffc43d06cca8';
+const VERSION = '4d08a34b6fc9';
 const CACHE = `ms-shell-${VERSION}`;
 const RUNTIME = 'ms-runtime-v1';
 const TILES = 'ms-tiles-v1';
@@ -18,6 +18,7 @@ const FILES = [
   "js/core/auth.js",
   "js/core/crypto.js",
   "js/core/engine.js",
+  "js/core/exclusions.js",
   "js/core/geo.js",
   "js/core/idb.js",
   "js/core/nlp.js",
@@ -34,9 +35,10 @@ const FILES = [
   "js/ui/location.js",
   "js/ui/map.js",
   "js/ui/picker.js",
+  "js/views/admin.js",
+  "js/views/aportar.js",
   "js/views/brands.js",
   "js/views/catalog.js",
-  "js/views/gondola.js",
   "js/views/home.js",
   "js/views/lists.js",
   "js/views/login.js",
@@ -48,7 +50,6 @@ const FILES = [
   "js/views/search.js",
   "js/views/settings.js",
   "js/views/sync.js",
-  "js/views/ticket.js",
   "icons/icon-192.png",
   "icons/icon-512.png",
   "icons/icon-maskable-512.png",

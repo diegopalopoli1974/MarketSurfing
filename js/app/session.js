@@ -21,6 +21,13 @@ export async function begin(sess) {
     const { setCollab } = await import('../core/auth.js');
     session.account.collab = await setCollab(session.account.id, 1);
   }
+  // migración: los puntos pasan del registro personal a la cuenta en la plataforma (sección 4.8)
+  const act = UD.get('activity');
+  if (act.points && !session.account.points && !act.pointsMigrated) {
+    const { addAccountPoints } = await import('../core/auth.js');
+    session.account.points = await addAccountPoints(session.account.id, act.points);
+    await UD.update('activity', (a) => (a.pointsMigrated = true));
+  }
   applyPrefs();
   lastActivity = Date.now();
   clearInterval(timer);
@@ -60,7 +67,7 @@ export const isAdmin = () => session.account?.role === 'admin';
 export const collabLevel = () => (isAdmin() ? 2 : session.account?.collab || 0);
 export const COLLAB_NAMES = ['Comprador', 'Colaborador nivel 1', 'Colaborador nivel 2'];
 
-// ---------- Puntos (RF-08, reglas públicas y determinísticas RNF-12) ----------
+// ---------- Puntos (RF-20, reglas públicas y determinísticas RNF-14) ----------
 export const POINT_RULES = {
   reporte: 10,
   reporteConIncidencia: 5,
@@ -69,13 +76,25 @@ export const POINT_RULES = {
   topeReportesDia: 20,
   topeTicketsDia: 3,
   mismaSucursalProductoHoras: 6,
+  cargaManual: 5,
+  topeCargasDia: 20,
 };
 
+/** Acredita puntos a la cuenta (plataforma) y deja el detalle en la actividad personal. */
 export async function addPoints(amount, reason) {
+  const { addAccountPoints } = await import('../core/auth.js');
+  session.account.points = await addAccountPoints(session.account.id, amount);
   await UD.update('activity', (a) => {
-    a.points += amount;
     a.pointsLog.unshift({ ts: Date.now(), amount, reason });
     a.pointsLog = a.pointsLog.slice(0, 200);
   });
+  return session.account.points;
 }
 
+/** Puntos actuales de la cuenta (los descuenta el Administrador si da de baja un aporte, CU-10). */
+export async function currentPoints() {
+  const { getAccount } = await import('../core/auth.js');
+  const acc = await getAccount(session.account.id);
+  session.account.points = acc?.points || 0;
+  return session.account.points;
+}

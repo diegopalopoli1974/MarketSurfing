@@ -12,6 +12,10 @@ export async function init(onProgress = () => {}) {
       const sr = d.createObjectStore('series', { keyPath: 'key' });
       sr.createIndex('product', 'productId');
     }
+    if (oldVersion < 3) {
+      const ap = d.createObjectStore('aportes', { keyPath: 'id', autoIncrement: true });
+      ap.createIndex('account', 'accountId');
+    }
     if (oldVersion >= 1) return;
     d.createObjectStore('chains', { keyPath: 'id' });
     d.createObjectStore('stores', { keyPath: 'id' });
@@ -37,7 +41,7 @@ export async function init(onProgress = () => {}) {
   await loadMemory();
 }
 
-const CATALOG_DB_VERSION = 2;
+const CATALOG_DB_VERSION = 3; // 3: registro central de aportes (CU-06) moderable por el Administrador (CU-10)
 export const CATALOG_VERSION = 3; // 3: promociones con condiciones (socios, cantidad mínima, topes por período)
 
 async function deleteWhere(store, pred) {
@@ -57,7 +61,7 @@ async function deleteWhere(store, pred) {
 
 /**
  * Actualiza los datos de demostración a la nueva versión del catálogo SIN tocar lo cargado por
- * usuarios (góndola, tickets, carga manual, SEPA). Los EAN demo existentes se conservan, así que
+ * usuarios (aportes en sucursal, tickets, carga manual, SEPA). Los EAN demo existentes se conservan, así que
  * las listas de los usuarios siguen siendo válidas.
  */
 async function migrateDemo(onProgress) {
@@ -184,12 +188,12 @@ export async function currentByProduct(productId) {
 }
 
 /** Registra un precio nuevo como versión inmutable. Devuelve { changed, prev }. */
-export async function recordPrice({ storeId, productId, price, source, verified = false, date = Seed.dayKey() }) {
+export async function recordPrice({ storeId, productId, price, source, verified = false, date = Seed.dayKey(), aporteRef = null }) {
   const key = `${storeId}|${productId}`;
   const prev = await db.get('current', key);
   const tx = db.db.transaction(['current', 'history'], 'readwrite');
-  tx.objectStore('current').put({ key, storeId, productId, price, date, source, verified: verified || prev?.verified || false });
-  tx.objectStore('history').add({ storeId, productId, date, price, source, ts: Date.now() });
+  tx.objectStore('current').put({ key, storeId, productId, price, date, source, verified: verified || prev?.verified || false, aporteRef });
+  tx.objectStore('history').add({ storeId, productId, date, price, source, ts: Date.now(), aporteRef });
   await txDone(tx);
   return { changed: !prev || prev.price !== price, prev };
 }
@@ -230,11 +234,11 @@ export async function historyForProduct(productId) {
   const [hist, ser] = await Promise.all([db.getAllFromIndex('history', 'product', productId), db.getAllFromIndex('series', 'product', productId)]);
   const out = [];
   for (const s of ser) s.dates.forEach((date, i) => out.push({ storeId: s.storeId, productId, date, price: s.prices[i], source: 'demo' }));
-  return out.concat(hist);
+  return out.concat(hist.filter((x) => !x.removed));
 }
 
-export async function setStock(storeId, productId, out) {
-  await db.put('stock', { key: `${storeId}|${productId}`, storeId, productId, out, ts: Date.now() });
+export async function setStock(storeId, productId, out, aporteRef = null) {
+  await db.put('stock', { key: `${storeId}|${productId}`, storeId, productId, out, ts: Date.now(), aporteRef });
 }
 
 export async function addStores(list) {
@@ -275,24 +279,24 @@ export const REPUTATION_RULES = {
   confirmacionHoras: 48,
 };
 
-export async function addIncident({ storeId, productId, type, reporter }) {
+export async function addIncident({ storeId, productId, type, reporter, text = null }) {
   const all = await db.getAllFromIndex('incidents', 'store', storeId);
   const winMs = REPUTATION_RULES.confirmacionHoras * 3600000;
-  const match = all.find((i) => i.type === type && i.productId === productId && !i.confirmed && i.reporter !== reporter && Date.now() - i.ts < winMs);
+  const match = all.find((i) => i.type === type && i.type !== 'otro' && i.productId === productId && !i.confirmed && !i.removed && i.reporter !== reporter && Date.now() - i.ts < winMs);
   if (match) {
     match.confirmed = true;
     match.confirmedAt = Date.now();
     await db.put('incidents', match);
-    return { confirmed: true };
+    return { confirmed: true, id: null };
   }
-  await db.add('incidents', { storeId, productId, type, reporter, ts: Date.now(), confirmed: false });
-  return { confirmed: false };
+  const id = await db.add('incidents', { storeId, productId, type, reporter, text, ts: Date.now(), confirmed: false });
+  return { confirmed: false, id };
 }
 
 export async function reputation(storeId) {
   const R = REPUTATION_RULES;
   const since = Date.now() - R.ventanaDias * 86400000;
-  const list = (await db.getAllFromIndex('incidents', 'store', storeId)).filter((i) => i.ts >= since);
+  const list = (await db.getAllFromIndex('incidents', 'store', storeId)).filter((i) => i.ts >= since && !i.removed);
   let score = R.base;
   for (const i of list) {
     if (!i.confirmed) score -= R.sinConfirmar;
@@ -326,7 +330,7 @@ export async function stats() {
 }
 
 export async function resetAll() {
-  const names = ['chains', 'stores', 'products', 'current', 'history', 'series', 'promos', 'stock', 'incidents', 'tickets', 'reportsLog', 'meta'];
+  const names = ['chains', 'stores', 'products', 'current', 'history', 'series', 'promos', 'stock', 'incidents', 'tickets', 'reportsLog', 'aportes', 'meta'];
   const tx = db.db.transaction(names, 'readwrite');
   for (const n of names) tx.objectStore(n).clear();
   await txDone(tx);
@@ -360,6 +364,94 @@ export async function deleteProduct(id) {
   if (p && !mem.byGeneric.get(p.generic)?.length) mem.byGeneric.delete(p.generic);
 }
 
-export async function manualLog() {
-  return (await db.getAll('reportsLog')).filter((r) => r.kind === 'manual').sort((a, b) => b.ts - a.ts);
+// ---------- Registro central de aportes (CU-06) y moderación (CU-10, RF-21) ----------
+/** Referencia única para marcar los registros que genera un aporte antes de guardarlo. */
+export const newAporteRef = () => `ap-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+/**
+ * Registra un aporte con autor, fecha y fuente (RNF-12). entry: { ref, accountId, pseudoId, author,
+ * channel: 'voz'|'texto'|'cartel'|'ticket'|'manual', what, storeId, summary, prices: [{ storeId, productId, price, prev }],
+ * promoIds, stock: [{ storeId, productId, out, prev }], incidentIds, created: { chainId, storeId, productId }, points, outOfRange }
+ */
+export async function registerAporte(entry) {
+  const rec = { prices: [], promoIds: [], stock: [], incidentIds: [], created: {}, points: 0, outOfRange: false, ...entry, ts: Date.now(), status: 'vigente' };
+  rec.id = await db.add('aportes', rec);
+  return rec;
+}
+
+export async function aportes() {
+  return (await db.getAll('aportes')).sort((a, b) => b.ts - a.ts);
+}
+
+export async function aportesOf(accountId) {
+  return (await db.getAllFromIndex('aportes', 'account', accountId)).sort((a, b) => b.ts - a.ts);
+}
+
+export async function setAportePoints(id, points) {
+  const a = await db.get('aportes', id);
+  if (!a) return;
+  a.points = points;
+  await db.put('aportes', a);
+}
+
+/**
+ * CU-10 A-1.3: da de baja un aporte. Deja de usarse en las búsquedas (se restituye el precio anterior,
+ * se quitan sus promociones, stock e incidencias) y su registro se conserva en el histórico.
+ * Devuelve el aporte (con los puntos a descontar).
+ */
+export async function removeAporte(id, reason, by) {
+  const a = await db.get('aportes', id);
+  if (!a || a.status !== 'vigente') throw new Error('El aporte ya fue dado de baja');
+  for (const pr of a.prices || []) {
+    const key = `${pr.storeId}|${pr.productId}`;
+    const cur = await db.get('current', key);
+    if (cur && cur.aporteRef === a.ref) {
+      if (pr.prev) await db.put('current', { ...pr.prev, key, storeId: pr.storeId, productId: pr.productId });
+      else await db.delete('current', key);
+    }
+  }
+  await updateWhere('history', (r) => r.aporteRef && r.aporteRef === a.ref, (r) => ({ ...r, removed: true, removedReason: reason }));
+  for (const pid of a.promoIds || []) await removePromo(pid);
+  for (const st of a.stock || []) {
+    const key = `${st.storeId}|${st.productId}`;
+    const cur = await db.get('stock', key);
+    if (cur && cur.aporteRef === a.ref) {
+      if (st.prev) await db.put('stock', st.prev);
+      else await db.delete('stock', key);
+    }
+  }
+  for (const iid of a.incidentIds || []) {
+    const inc = await db.get('incidents', iid);
+    if (inc) await db.put('incidents', { ...inc, removed: true });
+  }
+  if (a.created?.storeId && mem.stores.has(a.created.storeId)) await deleteStore(a.created.storeId);
+  if (a.created?.productId && mem.products.has(a.created.productId)) await deleteProduct(a.created.productId);
+  Object.assign(a, { status: 'baja', removedReason: reason, removedBy: by, removedAt: Date.now() });
+  await db.put('aportes', a);
+  return a;
+}
+
+async function updateWhere(store, pred, fn) {
+  await new Promise((res, rej) => {
+    const tx = db.db.transaction(store, 'readwrite');
+    const req = tx.objectStore(store).openCursor();
+    req.onsuccess = () => {
+      const c = req.result;
+      if (!c) return;
+      if (pred(c.value)) c.update(fn(c.value));
+      c.continue();
+    };
+    tx.oncomplete = res;
+    tx.onerror = () => rej(tx.error);
+  });
+}
+
+/** Incidencias sin corroborar (para la lista de aportes dudosos). */
+export async function unconfirmedIncidents() {
+  const since = Date.now() - REPUTATION_RULES.ventanaDias * 86400000;
+  return (await db.getAll('incidents')).filter((i) => !i.confirmed && !i.removed && i.ts >= since);
+}
+
+export async function stockRecord(storeId, productId) {
+  return db.get('stock', `${storeId}|${productId}`);
 }

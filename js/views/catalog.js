@@ -1,15 +1,13 @@
-// CU-10 Cargar Comercios, Productos y Precios en forma manual (Colaborador nivel 2 / Administrador).
-// El alta de comercio (A-1) y de producto (A-2) se hace dentro de la carga del precio y vuelve al paso 2 con lo nuevo elegido.
-import { HELP } from '../ui/help.js';
+// CU-06 A-2: formularios de la carga manual del catálogo (Colaborador nivel 2 / Administrador).
+// Cada formulario arma un BORRADOR (A-2.1/A-2.2) que se revisa, valida y registra en el flujo común de «Aportar datos».
 import { h, icon, clear } from '../ui/dom.js';
-import { pageHeader, card, empty, toast, field, steps, setBusy, confirmDialog, chip, modal } from '../ui/components.js';
+import { toast, field } from '../ui/components.js';
 import { pickProduct } from '../ui/picker.js';
 import * as Cat from '../data/catalog.js';
 import * as Geo from '../core/geo.js';
-import { session, collabLevel, isAdmin } from '../app/session.js';
-import { money, DAYS_SHORT, DAYS } from '../core/engine.js';
+import { session } from '../app/session.js';
+import { money } from '../core/engine.js';
 import { dayKey } from '../data/demo-seed.js';
-import { promoForm } from './promoadmin.js';
 
 const UNITS = [
   ['g', 'gramos (g)'],
@@ -47,29 +45,6 @@ function internalEan() {
   return body + eanCheckDigit(tmp);
 }
 
-async function log(entry) {
-  await Cat.logReport({ kind: 'manual', reporter: session.reporterId, author: session.account.displayName, ...entry });
-}
-
-export async function render({ query }) {
-  if (collabLevel() < 2)
-    return h('div', { class: 'page' }, pageHeader('Cargar catálogo', { help: HELP.catalog }), empty('lock', 'Función para Colaboradores nivel 2', 'La carga manual de comercios, productos y precios la hacen los Colaboradores nivel 2 y el Administrador. El nivel 2 lo otorga el Administrador desde «Seguridad y cuenta».'), steps('CU-10 · precondición'));
-  let tab = query.get('t') === 'mias' ? 'mias' : 'precio';
-  const tabs = h('div', { class: 'tabs', role: 'tablist' });
-  const body = h('div');
-  const draw = () => {
-    clear(tabs);
-    for (const [id, label, ic, tip] of [
-      ['precio', 'Cargar precio', 'ticket', 'Registrar el precio de un producto en un comercio; si el comercio o el producto no existen, los das de alta en el mismo paso. Después podés agregarle una promoción'],
-      ['mias', isAdmin() ? 'Cargas manuales' : 'Mis cargas', 'list', 'Ver y eliminar lo que se cargó a mano'],
-    ])
-      tabs.append(h('button', { role: 'tab', class: ['tab', tab === id && 'active'], 'aria-selected': tab === id ? 'true' : 'false', 'data-tip': tip, onclick: () => ((tab = id), draw()) }, icon(ic, { size: 18 }), label));
-    Promise.resolve(tab === 'precio' ? priceForm() : myLoads(draw)).then((el) => clear(body).append(el));
-  };
-  draw();
-  return h('div', { class: 'page' }, pageHeader('Cargar catálogo', { subtitle: 'Precios, comercios y productos cargados a mano', help: HELP.catalog }), tabs, body, steps('CU-10 · pasos 1–6 · A-1 · A-2 · A-3 · A-4 (EP_PrecioRegistrado → CU-13) · E-1 · E-2'));
-}
-
 // ---------- Selector de sucursal ----------
 export function storePicker(onPick, selected, onNew) {
   const q = h('input', { class: 'input', type: 'search', placeholder: 'Buscar por cadena, barrio, localidad o dirección', 'data-tip': 'Escribí parte del nombre de la cadena, el barrio o la dirección' });
@@ -104,13 +79,13 @@ export function storePicker(onPick, selected, onNew) {
     q.value = '';
     onPick(s);
   };
-  const el = h('div', { class: 'stack' }, q, h('div', { class: 'row' }, near, onNew ? h('button', { type: 'button', class: 'btn btn-secondary btn-sm', 'data-tip': 'El comercio no está en el catálogo: darlo de alta y seguir con el precio (A-1)', onclick: () => onNew(pick) }, icon('plus', { size: 16 }), 'Nuevo comercio') : null), list, chosen);
+  const el = h('div', { class: 'stack' }, q, h('div', { class: 'row' }, near, onNew ? h('button', { type: 'button', class: 'btn btn-secondary btn-sm', 'data-tip': 'La sucursal no está en el catálogo: cargala con «Sucursal»', onclick: () => onNew(pick) }, icon('plus', { size: 16 }), 'Nuevo comercio') : null), list, chosen);
   return el;
 }
 
 // ---------- Precio ----------
-function priceForm() {
-  const st = { store: null, product: null };
+export function priceForm(onDraft, presetStore = null) {
+  const st = { store: presetStore, product: null };
   const prodBtn = h('button', { type: 'button', class: 'btn btn-secondary btn-block', 'data-tip': 'Buscá el producto por nombre, marca o código de barras', onclick: async () => {
     const r = await pickProduct({ allowGeneric: false, title: 'Producto' });
     if (!r) return;
@@ -122,56 +97,54 @@ function priceForm() {
   const refreshCurrent = async () => {
     if (!st.store || !st.product) return (current.textContent = '');
     const c = await Cat.currentPrice(st.store.id, st.product.id);
-    current.textContent = c ? `Precio vigente: ${money(c.price)} (${c.date}, fuente: ${c.source})` : 'Sin precio vigente en este comercio.';
+    current.textContent = c ? `Precio vigente: ${money(c.price)} (${c.date}, fuente: ${c.source})` : 'Sin precio vigente en esta sucursal.';
   };
   const price = h('input', { type: 'number', class: 'input', min: 1, step: '0.01', inputmode: 'decimal' });
   const date = h('input', { type: 'date', class: 'input', value: dayKey(), max: dayKey() });
-  const after = h('div', { 'aria-live': 'polite' });
   const err = h('p', { class: 'form-error', role: 'alert' });
-  const save = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: async () => {
+  const next = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: () => {
     err.textContent = '';
     const v = Number(price.value);
-    if (!st.store) return (err.textContent = 'Elegí el comercio');
-    if (!st.product) return (err.textContent = 'Elegí el producto');
+    if (!st.store) return (err.textContent = 'Elegí la sucursal');
+    if (!st.product) return (err.textContent = 'Elegí el producto; si no existe, cargalo antes con «Producto o marca»');
     if (!(v > 0 && v < 50_000_000)) return (err.textContent = 'Ingresá un precio válido');
-    const prev = await Cat.currentPrice(st.store.id, st.product.id);
     if (date.value > dayKey()) return (err.textContent = 'La fecha no puede ser futura');
-    if (prev && (v < prev.price * 0.3 || v > prev.price * 3)) {
-      if (!(await confirmDialog('Precio muy distinto', `El precio vigente es ${money(prev.price)}. ¿Confirmás ${money(v)}?`, { ok: 'Sí, es correcto' }))) return;
-    }
-    setBusy(save, true, 'Guardando…');
-    await Cat.recordPrice({ storeId: st.store.id, productId: st.product.id, price: Math.round(v), source: 'manual', date: date.value || dayKey() });
-    await log({ what: 'precio', storeId: st.store.id, productId: st.product.id, label: `${st.product.name} · ${money(v)} en ${st.store.name}` }); // paso 5
-    setBusy(save, false);
-    toast('Precio registrado como nueva versión. Quedó en «Mis cargas».', 'ok'); // paso 6
-    // A-4: punto de extensión EP_PrecioRegistrado → CU-13 con comercio y producto precargados
-    const { store, product } = st;
-    clear(after).append(h('div', { class: 'notice' }, icon('info'), h('span', {}, `Precio de ${product.name} registrado. ¿Tiene una promoción en este comercio? `), h('button', { class: 'btn btn-secondary btn-sm', 'data-tip': 'Abre la carga de promociones (CU-13) con el comercio y el producto ya elegidos', onclick: () => {
-      let mdl;
-      mdl = modal({ title: 'Promoción para este precio', wide: true, content: h('div', {}, promoForm({ preset: { type: 'pct', storeId: store.id, productId: product.id, fixedClass: true }, onSaved: () => (mdl.close(), clear(after)) }), steps('CU-10 · A-4 (EP_PrecioRegistrado → CU-13)')) });
-    } }, icon('plus', { size: 16 }), 'Agregar promoción')));
-    price.value = '';
-    refreshCurrent();
-  } }, icon('check'), 'Guardar precio');
-  return card(
-    h('h2', { class: 'h3' }, 'Registrar un precio'),
-    field('Comercio', storePicker((s) => ((st.store = s), refreshCurrent()), null, (pick) => newEntityModal('Nuevo comercio', (done) => storeForm(done), pick))),
-    field('Producto', h('div', { class: 'stack' }, prodBtn, h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-secondary btn-sm', 'data-tip': 'El producto o la marca no están en el catálogo: darlos de alta y seguir con el precio (A-2)', onclick: () => newEntityModal('Nuevo producto', (done) => productForm(done), (p) => ((st.product = p), clear(prodBtn).append(icon('edit', { size: 18 }), p.name), refreshCurrent())) }, icon('plus', { size: 16 }), 'Nuevo producto'))), null, 'Buscá el producto; si no existe, dalo de alta con «Nuevo producto».'),
+    onDraft({ what: 'precio', storeId: st.store.id, productId: st.product.id, price: Math.round(v), date: date.value || dayKey() });
+  } }, 'Ver borrador');
+  return h(
+    'div',
+    { class: 'stack' },
+    field('Sucursal', storePicker((s) => ((st.store = s), refreshCurrent()), st.store)),
+    field('Producto', prodBtn, null, 'Si el producto o la marca no existen, cargalos primero con «Producto o marca».'),
     current,
     h('div', { class: 'grid2' }, field('Precio de lista ($)', price, null, 'El precio de góndola por unidad, sin descuentos.'), field('Fecha del precio', date, null, 'Cuándo viste o confirmaste el precio. No puede ser futura.')),
     err,
-    h('div', { class: 'row end' }, save),
-    after
+    h('div', { class: 'row end' }, next)
   );
 }
 
-// ---------- Comercio ----------
-function storeForm(afterSave) {
+// ---------- Cadena ----------
+export function chainForm(onDraft) {
+  const name = h('input', { class: 'input', maxlength: 40, placeholder: 'Ej.: Supermercado El Sol' });
+  const err = h('p', { class: 'form-error', role: 'alert' });
+  return h(
+    'div',
+    { class: 'stack' },
+    field('Nombre de la cadena o comercio independiente', name),
+    err,
+    h('div', { class: 'row end' }, h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: () => {
+      const n = name.value.trim();
+      if (n.length < 2) return (err.textContent = 'Escribí el nombre de la cadena');
+      if (Cat.chains().some((c) => norm(c.name) === norm(n))) return (err.textContent = 'Esa cadena ya existe');
+      onDraft({ what: 'cadena', chain: { id: `man-${slug(n)}-${Date.now().toString(36)}`, name: n, factor: 1, manual: true } });
+    } }, 'Ver borrador'))
+  );
+}
+
+// ---------- Sucursal ----------
+export function storeForm(onDraft) {
   const chains = Cat.chains().sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  const chainSel = h('select', { class: 'input' }, [...chains.map((c) => h('option', { value: c.id }, c.name)), h('option', { value: '__new' }, '+ Nueva cadena o comercio independiente…')]);
-  const newChain = h('input', { class: 'input', maxlength: 40, placeholder: 'Ej.: Supermercado El Sol' });
-  const newChainWrap = h('div', { hidden: true }, field('Nombre de la cadena o comercio', newChain));
-  chainSel.addEventListener('change', () => (newChainWrap.hidden = chainSel.value !== '__new'));
+  const chainSel = h('select', { class: 'input' }, chains.map((c) => h('option', { value: c.id }, c.name)));
   const branch = h('input', { class: 'input', maxlength: 50, placeholder: 'Ej.: Caseros Centro' });
   const addr = h('input', { class: 'input', maxlength: 100, placeholder: 'Ej.: Bouchard 2855, Caseros', enterkeyhint: 'search' });
   const locOut = h('p', { class: 'loc-chosen' }, 'Sin ubicar todavía');
@@ -190,44 +163,29 @@ function storeForm(afterSave) {
       clear(results);
       for (const x of r) results.append(h('li', {}, h('button', { type: 'button', class: 'pick-item', onclick: () => setPoint(x, x.name) }, icon('pin', { size: 18 }), h('span', {}, x.name))));
     } catch (e) {
-      // E-2: dirección no encontrada → corregirla o ubicar el comercio con el GPS estando en el local
-      clear(results).append(h('li', { class: 'form-error pad' }, `${e.message} También podés ubicarlo con «Estoy en el local».`, steps('CU-10 · E-2')));
+      clear(results).append(h('li', { class: 'form-error pad' }, `${e.message} También podés ubicarla con «Estoy en el local».`));
     }
   };
   addr.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), geocode()));
   const err = h('p', { class: 'form-error', role: 'alert' });
-  const save = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: async () => {
+  const save = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: () => {
     err.textContent = '';
-    let chainId = chainSel.value;
-    let chain = Cat.chain(chainId);
-    if (chainId === '__new') {
-      const name = newChain.value.trim();
-      if (name.length < 2) return (err.textContent = 'Escribí el nombre de la cadena o comercio');
-      const existing = Cat.chains().find((c) => norm(c.name) === norm(name));
-      if (existing) chain = existing;
-      else {
-        chain = { id: `man-${slug(name)}-${Date.now().toString(36)}`, name, factor: 1, manual: true };
-        await Cat.addChains([chain]);
-      }
-      chainId = chain.id;
-    }
-    if (!point) return (err.textContent = 'Ubicá el comercio por dirección o con tu GPS');
+    const chainId = chainSel.value;
+    const chain = Cat.chain(chainId);
+    if (!chain) return (err.textContent = 'Elegí la cadena; si no existe, cargala antes con «Cadena»');
+    if (!point) return (err.textContent = 'Ubicá la sucursal en el mapa por su dirección o con tu GPS');
     if (point.lat > -21 || point.lat < -56 || point.lng > -53 || point.lng < -74) return (err.textContent = 'La ubicación está fuera de Argentina');
     const dup = Cat.stores().find((s) => s.chainId === chainId && Geo.distanceKm(point, s) < 0.05);
     if (dup) return (err.textContent = `Ya existe «${dup.name}» a menos de 50 m`);
     const addrText = addr.value.trim() || 'Ubicada por GPS';
     const locality = addrText.split(',').slice(1).join(',').trim();
     const store = { id: `man-${crypto.randomUUID().slice(0, 8)}`, chainId, name: `${chain.name} ${branch.value.trim() || locality || ''}`.trim(), lat: Number(point.lat.toFixed(6)), lng: Number(point.lng.toFixed(6)), address: addrText.split(',')[0], barrio: locality, manual: true, createdBy: session.reporterId, createdAt: Date.now() };
-    await Cat.addStores([store]);
-    await log({ what: 'comercio', storeId: store.id, label: `${store.name} — ${addrText}` });
-    toast(`Comercio «${store.name}» agregado`, 'ok', 4000);
-    afterSave?.(store);
-  } }, icon('check'), 'Guardar comercio');
+    onDraft({ what: 'sucursal', store, addrText });
+  } }, 'Ver borrador');
   return h(
     'div',
     { class: 'stack' },
-    field('Cadena', chainSel, null, 'Si es una sucursal de una cadena conocida, elegila: así comparte las promociones bancarias de la cadena.'),
-    newChainWrap,
+    field('Cadena', chainSel, null, 'La sucursal comparte las promociones de su cadena. Si la cadena no existe, cargala antes con «Cadena».'),
     field('Nombre de la sucursal (opcional)', branch, 'Si lo dejás vacío se usa la localidad'),
     field('Dirección', addr, 'Calle y altura, localidad. Presioná Enter o «Ubicar».', 'Se busca en el servicio oficial Georef y en OpenStreetMap (requiere conexión).'),
     h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn btn-secondary', onclick: geocode, 'data-tip': 'Busca la dirección escrita y te deja elegir el resultado correcto' }, icon('search', { size: 18 }), 'Ubicar dirección'), h('button', { type: 'button', class: 'btn btn-ghost', 'data-tip': 'Usa tu posición actual (ideal si estás en el local)', onclick: async () => {
@@ -245,8 +203,8 @@ function storeForm(afterSave) {
   );
 }
 
-// ---------- Producto ----------
-function productForm(afterSave) {
+// ---------- Producto o marca ----------
+export function productForm(onDraft) {
   const gens = Cat.generics().sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const cats = Cat.categories();
   let mode = 'existing';
@@ -284,7 +242,7 @@ function productForm(afterSave) {
   const brand = h('input', { class: 'input', maxlength: 40, placeholder: 'Ej.: Celusal (o «Sin marca»)' });
   const ean = h('input', { class: 'input mono', inputmode: 'numeric', maxlength: 14, placeholder: '7790000000000' });
   const err = h('p', { class: 'form-error', role: 'alert' });
-  const save = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: async () => {
+  const save = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: () => {
     err.textContent = '';
     const b = brand.value.trim() || 'Sin marca';
     let code = ean.value.replace(/\D/g, '');
@@ -311,55 +269,8 @@ function productForm(afterSave) {
       base = { generic: key, genericName: name, category: cat, presentation, qty, unit };
     }
     const product = { id: code, ...base, brand: b, name: b === 'Sin marca' ? `${base.genericName} ${base.presentation}` : `${base.genericName} ${b} ${base.presentation}`, basePrice: 0, brandMult: 1, manual: true, createdBy: session.reporterId, createdAt: Date.now() };
-    await Cat.addProducts([product]);
-    await log({ what: 'producto', productId: product.id, label: `${product.name} (EAN ${product.id})` });
-    toast(`Producto «${product.name}» agregado`, 'ok', 4000);
-    afterSave?.(product);
-  } }, icon('check'), 'Guardar producto');
+    onDraft({ what: 'producto', product });
+  } }, 'Ver borrador');
   return h('div', { class: 'stack' }, modeSel, existingBox, newBox, field('Marca', brand), field('Código de barras (opcional)', ean, 'Si no lo cargás se genera un código interno.', 'EAN-13 de la etiqueta. Se valida el dígito verificador.'), err, h('div', { class: 'row end' }, save));
 }
 
-/** A-1 / A-2: alta de comercio o producto en un diálogo; al guardar vuelve al paso 2 con lo nuevo elegido. */
-function newEntityModal(title, build, onDone) {
-  let m;
-  const content = build((entity) => {
-    m.close();
-    onDone(entity);
-  });
-  m = modal({ title, wide: true, content: h('div', {}, content, steps(title === 'Nuevo comercio' ? 'CU-10 · A-1' : 'CU-10 · A-2')) });
-}
-
-// ---------- Mis cargas ----------
-async function myLoads(redraw) {
-  const all = await Cat.manualLog();
-  const mine = isAdmin() ? all : all.filter((x) => x.reporter === session.reporterId);
-  const wrap = card(h('h2', { class: 'h3' }, isAdmin() ? 'Cargas manuales (todas)' : 'Mis cargas'));
-  if (!mine.length) {
-    wrap.append(h('p', { class: 'muted' }, 'Todavía no hay cargas.'));
-    return wrap;
-  }
-  wrap.append(
-    h(
-      'ul',
-      { class: 'log' },
-      mine.slice(0, 100).map((x) => {
-        const canDelete = (x.what === 'comercio' && Cat.store(x.storeId)) || (x.what === 'producto' && Cat.product(x.productId));
-        return h(
-          'li',
-          { class: 'row space' },
-          h('span', {}, h('strong', {}, `${x.what[0].toUpperCase()}${x.what.slice(1)}`), ` · ${x.label}`, h('br'), h('small', { class: 'muted' }, `${new Date(x.ts).toLocaleString('es-AR')}${isAdmin() ? ` · ${x.author || ''}` : ''}`)),
-          canDelete
-            ? h('button', { class: 'btn btn-ghost btn-sm', 'data-tip': x.what === 'comercio' ? 'Elimina el comercio y sus precios vigentes' : 'Elimina el producto y sus precios vigentes', onclick: async () => {
-                if (!(await confirmDialog('Eliminar', `¿Eliminar ${x.what} «${x.label}»? Se borran también sus precios vigentes.`, { ok: 'Eliminar', danger: true }))) return;
-                if (x.what === 'comercio') await Cat.deleteStore(x.storeId);
-                else await Cat.deleteProduct(x.productId);
-                toast('Eliminado', 'ok');
-                redraw();
-              } }, icon('trash', { size: 16 }), 'Eliminar')
-            : null
-        );
-      })
-    )
-  );
-  return wrap;
-}

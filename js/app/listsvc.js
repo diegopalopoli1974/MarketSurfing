@@ -96,7 +96,7 @@ export async function substituteBrands(listId, changes) {
   }
   if (applied.length) {
     const detail = applied.map((a) => `${Cat.product(a.toProductId).genericName}: ${a.fromProductId ? Cat.product(a.fromProductId).brand : 'cualquier marca'} → ${Cat.product(a.toProductId).brand}`).join('; ');
-    await saveVersion(listId, currentVersion(list).name, items, `Cambio de marca (optimización de marcas): ${detail}`);
+    await saveVersion(listId, currentVersion(list).name, items, `Cambio de marca: ${detail}`);
   }
   return { list, applied, rejected };
 }

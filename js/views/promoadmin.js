@@ -1,23 +1,20 @@
-// CU-13 Gestionar Promociones (Colaborador nivel 2 / Administrador): alta, modificación y baja de promociones
-// del comercio y de medios de pago con todos los campos del modelo (sección 4.6). Extiende CU-10 en EP_PrecioRegistrado.
-import { HELP } from '../ui/help.js';
+// CU-06 A-2: formulario de la carga manual de promociones del comercio y de medios de pago (sección 4.6),
+// con vista previa del texto que verán los usuarios. Arma un borrador que se registra en el flujo común de «Aportar datos».
 import { h, icon, clear } from '../ui/dom.js';
-import { pageHeader, card, empty, toast, field, steps, setBusy, confirmDialog, chip, segmented, modal } from '../ui/components.js';
+import { field, chip, segmented } from '../ui/components.js';
 import { pickProduct } from '../ui/picker.js';
 import * as Cat from '../data/catalog.js';
 import * as PR from '../core/promos.js';
-import { session, collabLevel, isAdmin } from '../app/session.js';
+import { session } from '../app/session.js';
 import { DAYS } from '../core/engine.js';
 import { dayKey, PAYMENT_ISSUERS } from '../data/demo-seed.js';
 import { storePicker } from './catalog.js';
-
-const canEdit = (p) => !p.demo && (isAdmin() || p.authorId === session.reporterId);
 
 /**
  * Formulario de promoción. preset: valores iniciales (edición o extensión desde CU-10).
  * onSaved(promo) se llama al registrarla.
  */
-export function promoForm({ preset = {}, onSaved = () => {} } = {}) {
+export function promoForm({ preset = {}, onDraft = () => {} } = {}) {
   const st = {
     cls: preset.type === 'payment' ? 'payment' : 'store',
     scope: preset.storeId ? 'store' : 'chain',
@@ -139,6 +136,7 @@ export function promoForm({ preset = {}, onSaved = () => {} } = {}) {
       productId: st.target === 'product' ? st.productId : null,
       generic: st.target === 'generic' ? st.generic : null,
       category: st.target === 'category' ? category.value : null,
+      target: st.target,
       ...(t === 'nxm' ? { n: +n.value, m: +m.value } : {}),
       ...(t === 'second' || t === 'pct' ? { pct: +pct.value } : {}),
       ...(t === 'price' ? { price: +price.value } : {}),
@@ -146,46 +144,20 @@ export function promoForm({ preset = {}, onSaved = () => {} } = {}) {
       maxUnits: maxUnits.value ? +maxUnits.value : null,
     };
   };
-  // Paso 3: validación (E-1)
-  const validate = (p) => {
-    if (p.chainId == null && p.storeId == null) return 'Elegí la cadena o la sucursal';
-    if (p.from && p.until && p.until < p.from) return 'La fecha «hasta» no puede ser anterior a «desde»';
-    if (p.until && p.until < dayKey()) return 'La promoción ya estaría vencida: revisá la fecha «hasta»';
-    if (p.type === 'payment') {
-      if (!p.issuer) return 'Elegí el emisor';
-      if (!(p.pct >= 1 && p.pct <= 90)) return 'El porcentaje debe estar entre 1 y 90';
-      if (p.network && (p.kind === 'billetera' || p.kind === 'efectivo')) return 'La red sólo corresponde a tarjetas';
-      if (p.cap != null && !(p.cap > 0)) return 'El tope debe ser mayor a cero';
-      if (p.minPurchase != null && !(p.minPurchase > 0)) return 'La compra mínima debe ser mayor a cero';
-      return null;
-    }
-    if ((st.target === 'product' && !p.productId) || (st.target === 'generic' && !p.generic)) return 'Elegí el producto';
-    if (p.type === 'nxm' && !(p.n >= 2 && p.n <= 10 && p.m >= 1 && p.m < p.n)) return 'En NxM, N debe estar entre 2 y 10 y M ser menor que N';
-    if ((p.type === 'pct' || p.type === 'second') && !(p.pct >= 1 && p.pct <= 100)) return 'El porcentaje debe estar entre 1 y 100';
-    if (p.type === 'price' && !(p.price > 0)) return 'Ingresá el precio especial por unidad';
-    const defMin = p.type === 'nxm' ? p.n : p.type === 'second' ? 2 : 1;
-    if (p.minQty < defMin) return `La cantidad mínima no puede ser menor que ${defMin} para esta mecánica`;
-    if (p.maxUnits != null && p.maxUnits < p.minQty) return 'El máximo de unidades no puede ser menor que la cantidad mínima';
-    return null;
-  };
+  const validate = (p) => validatePromo(p);
   const preview = () => {
     const p = build();
     out.textContent = `Vista previa: ${PR.label(p, Cat)}`;
   };
   [n, m, pct, price, minQty, maxUnits, issuer, kind, network, ppct, cap, capPeriod, minPurchase, mode, from, until, membership, condition, category].forEach((x) => x.addEventListener('input', preview));
 
-  const save = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: async () => {
+  const save = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: () => {
     err.textContent = '';
     const p = build();
     const e = validate(p);
-    if (e) return (err.textContent = e); // E-1: vuelve al paso 2
-    setBusy(save, true, 'Guardando…');
-    await Cat.addPromo(p); // paso 4
-    await Cat.logReport({ kind: 'manual', what: 'promoción', promoId: p.id, reporter: session.reporterId, author: session.account.displayName, label: PR.label(p, Cat) }); // paso 5
-    setBusy(save, false);
-    toast(preset.id ? 'Promoción modificada' : 'Promoción registrada: ya se aplica en las búsquedas', 'ok', 5000); // paso 6
-    onSaved(p);
-  } }, icon('check'), preset.id ? 'Guardar cambios' : 'Registrar promoción');
+    if (e) return (err.textContent = e);
+    onDraft({ what: 'promo', promo: p }); // A-2.2: borrador con la vista previa
+  } }, 'Ver borrador');
 
   drawScope();
   drawTarget();
@@ -196,7 +168,7 @@ export function promoForm({ preset = {}, onSaved = () => {} } = {}) {
   return h(
     'div',
     { class: 'stack' },
-    field('Clase de promoción', preset.id || preset.fixedClass ? h('strong', {}, st.cls === 'payment' ? 'De medio de pago' : 'Del comercio') : clsSeg),
+    field('Clase de promoción', preset.fixedClass ? h('strong', {}, st.cls === 'payment' ? 'De medio de pago' : 'Del comercio') : clsSeg),
     field('Alcance', h('div', { class: 'stack' }, scopeSeg, scopeBox)),
     clsBox,
     field('Días de la semana', daysBox, null, 'Vacío = todos los días.'),
@@ -209,54 +181,25 @@ export function promoForm({ preset = {}, onSaved = () => {} } = {}) {
   );
 }
 
-export async function render() {
-  if (collabLevel() < 2)
-    return h('div', { class: 'page' }, pageHeader('Gestionar promociones', { help: HELP.promoadmin }), empty('lock', 'Función para Colaboradores nivel 2', 'Las promociones las cargan los Colaboradores nivel 2 y el Administrador.'), steps('CU-13 · precondición'));
-  const body = h('div');
-  const draw = () => clear(body).append(listCard(draw));
-  draw();
-  return h(
-    'div',
-    { class: 'page' },
-    pageHeader('Gestionar promociones', { subtitle: 'Alta, modificación y baja de promociones del comercio y de medios de pago', help: HELP.promoadmin }),
-    card(h('button', { class: 'btn btn-primary btn-block', onclick: () => openForm({}, draw) }, icon('plus'), 'Nueva promoción')),
-    body,
-    steps('CU-13 · pasos 1–6 · A-1 · A-2 · E-1')
-  );
-}
-
-function openForm(preset, redraw) {
-  let mdl;
-  mdl = modal({ title: preset.id ? 'Modificar promoción' : 'Nueva promoción', wide: true, content: promoForm({ preset, onSaved: () => (mdl.close(), redraw()) }) });
-}
-
-function listCard(redraw) {
-  const mine = Cat.promos().filter(canEdit).map(PR.normalize).sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
-  if (!mine.length) return card(h('p', { class: 'muted' }, isAdmin() ? 'No hay promociones cargadas por usuarios.' : 'Todavía no cargaste promociones.'));
-  return card(
-    h('h2', { class: 'h3' }, isAdmin() ? 'Promociones cargadas por usuarios' : 'Mis promociones'),
-    h(
-      'ul',
-      { class: 'log' },
-      mine.map((p) =>
-        h(
-          'li',
-          { class: 'row space' },
-          h('span', {}, h('strong', {}, p.storeId ? Cat.store(p.storeId)?.name || 'Sucursal eliminada' : Cat.chains().find((c) => c.id === p.chainId)?.name || p.chainId), ` · ${PR.label(p, Cat)}`, h('br'), h('small', { class: 'muted' }, `${PR.SOURCES[p.source] || p.source}${p.author ? ` · ${p.author}` : ''}${p.createdAt ? ` · ${new Date(p.createdAt).toLocaleDateString('es-AR')}` : ''}`)),
-          h(
-            'span',
-            { class: 'row' },
-            h('button', { class: 'btn btn-ghost btn-sm', 'data-tip': 'Modificar los datos (A-1)', onclick: () => openForm(p, redraw) }, icon('edit', { size: 16 }), 'Modificar'),
-            h('button', { class: 'btn btn-ghost btn-sm', 'data-tip': 'Dar de baja la promoción (A-2)', onclick: async () => {
-              if (!(await confirmDialog('Dar de baja', `¿Dar de baja «${PR.label(p, Cat)}»? Deja de aplicarse en las búsquedas.`, { ok: 'Dar de baja', danger: true }))) return;
-              await Cat.removePromo(p.id);
-              await Cat.logReport({ kind: 'manual', what: 'baja de promoción', reporter: session.reporterId, author: session.account.displayName, label: PR.label(p, Cat) });
-              toast('Promoción dada de baja', 'ok');
-              redraw();
-            } }, icon('trash', { size: 16 }), 'Dar de baja')
-          )
-        )
-      )
-    )
-  );
+/** Validación de los campos de una promoción (CU-06 paso 10; E-3 si falla). */
+export function validatePromo(p) {
+  if (p.chainId == null && p.storeId == null) return 'Elegí la cadena o la sucursal';
+  if (p.from && p.until && p.until < p.from) return 'La fecha «hasta» no puede ser anterior a «desde»';
+  if (p.until && p.until < dayKey()) return 'La promoción ya estaría vencida: revisá la fecha «hasta»';
+  if (p.type === 'payment') {
+    if (!p.issuer) return 'Elegí el emisor';
+    if (!(p.pct >= 1 && p.pct <= 90)) return 'El porcentaje debe estar entre 1 y 90';
+    if (p.network && (p.kind === 'billetera' || p.kind === 'efectivo')) return 'La red sólo corresponde a tarjetas';
+    if (p.cap != null && !(p.cap > 0)) return 'El tope debe ser mayor a cero';
+    if (p.minPurchase != null && !(p.minPurchase > 0)) return 'La compra mínima debe ser mayor a cero';
+    return null;
+  }
+  if (!p.productId && !p.generic && !p.category && p.target !== 'all') return 'Elegí el producto, la categoría o «toda la tienda»';
+  if (p.type === 'nxm' && !(p.n >= 2 && p.n <= 10 && p.m >= 1 && p.m < p.n)) return 'En NxM, N debe estar entre 2 y 10 y M ser menor que N';
+  if ((p.type === 'pct' || p.type === 'second') && !(p.pct >= 1 && p.pct <= 100)) return 'El porcentaje debe estar entre 1 y 100';
+  if (p.type === 'price' && !(p.price > 0)) return 'Ingresá el precio especial por unidad';
+  const defMin = p.type === 'nxm' ? p.n : p.type === 'second' ? 2 : 1;
+  if (p.minQty < defMin) return `La cantidad mínima no puede ser menor que ${defMin} para esta mecánica`;
+  if (p.maxUnits != null && p.maxUnits < p.minQty) return 'El máximo de unidades no puede ser menor que la cantidad mínima';
+  return null;
 }

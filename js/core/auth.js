@@ -2,9 +2,9 @@
 import { openDb, Store } from './idb.js';
 import * as C from './crypto.js';
 
+// SF-02: tras cinco intentos fallidos consecutivos el ingreso se bloquea 15 minutos.
 const MAX_FREE_ATTEMPTS = 5;
-const BASE_LOCK_MS = 30_000;
-const MAX_LOCK_MS = 15 * 60_000;
+const LOCK_MS = 15 * 60_000;
 
 let accountsDb;
 async function db() {
@@ -20,7 +20,7 @@ async function db() {
 
 export async function listAccounts() {
   const all = await (await db()).getAll('accounts');
-  return all.map(({ id, username, displayName, role, bio, lastLogin, collab }) => ({ id, username, displayName, role, hasBio: !!bio, lastLogin, collab: collab || 0 }));
+  return all.map(({ id, username, displayName, role, bio, lastLogin, collab, points, pseudoId, collabBy, collabAt }) => ({ id, username, displayName, role, hasBio: !!bio, lastLogin, collab: collab || 0, points: points || 0, pseudoId, collabBy, collabAt }));
 }
 
 export async function getAccount(id) {
@@ -67,6 +67,9 @@ export async function register({ username, displayName, password }) {
     failed: 0,
     lockUntil: 0,
     lastLogin: Date.now(),
+    collab: 0,
+    points: 0,
+    pseudoId: crypto.randomUUID().replace(/-/g, '').slice(0, 16), // A-1.2: identificador seudónimo en la plataforma
   };
   await saveAccount(acc);
   const key = await C.toSessionKey(dek);
@@ -74,7 +77,7 @@ export async function register({ username, displayName, password }) {
 }
 
 function publicAccount(acc) {
-  return { id: acc.id, username: acc.username, displayName: acc.displayName, role: acc.role, hasBio: !!acc.bio, collab: acc.collab || 0 };
+  return { id: acc.id, username: acc.username, displayName: acc.displayName, role: acc.role, hasBio: !!acc.bio, collab: acc.collab || 0, points: acc.points || 0, pseudoId: acc.pseudoId || acc.id.replace(/-/g, '').slice(0, 16) };
 }
 
 export function lockRemainingMs(acc) {
@@ -83,18 +86,30 @@ export function lockRemainingMs(acc) {
 
 async function registerFailure(acc) {
   acc.failed = (acc.failed || 0) + 1;
-  if (acc.failed >= MAX_FREE_ATTEMPTS) {
-    const ms = Math.min(MAX_LOCK_MS, BASE_LOCK_MS * 2 ** (acc.failed - MAX_FREE_ATTEMPTS));
-    acc.lockUntil = Date.now() + ms;
-  }
+  if (acc.failed >= MAX_FREE_ATTEMPTS) acc.lockUntil = Date.now() + LOCK_MS; // E-2.1
   await saveAccount(acc);
+}
+
+/** Al vencer el bloqueo se rehabilitan los cinco intentos. */
+async function releaseExpiredLock(acc) {
+  if (acc.failed >= MAX_FREE_ATTEMPTS && lockRemainingMs(acc) === 0) {
+    acc.failed = 0;
+    acc.lockUntil = 0;
+    await saveAccount(acc);
+  }
+}
+
+export function lockMessage(ms) {
+  const min = Math.ceil(ms / 60000);
+  return `Ingreso bloqueado por cinco intentos fallidos. Podés volver a intentarlo en ${min} minuto(s).`;
 }
 
 export async function login(accountId, password) {
   const acc = await getAccount(accountId);
   if (!acc) throw new Error('Cuenta inexistente');
+  await releaseExpiredLock(acc);
   const wait = lockRemainingMs(acc);
-  if (wait > 0) throw new Error(`Demasiados intentos. Esperá ${Math.ceil(wait / 1000)} s.`);
+  if (wait > 0) throw new Error(lockMessage(wait));
   try {
     const dek = await C.unwrapWithPassword(acc.pw, password);
     acc.failed = 0;
@@ -105,7 +120,8 @@ export async function login(accountId, password) {
   } catch {
     await registerFailure(acc);
     const left = MAX_FREE_ATTEMPTS - acc.failed;
-    throw new Error(left > 0 ? `Contraseña incorrecta. Te quedan ${left} intento(s) antes del bloqueo temporal.` : 'Contraseña incorrecta. Cuenta bloqueada temporalmente.');
+    // E-1.2: error e intentos restantes · E-2.2: bloqueo y tiempo restante
+    throw new Error(left > 0 ? `Contraseña incorrecta. Te quedan ${left} intento(s) antes del bloqueo.` : `Contraseña incorrecta. ${lockMessage(LOCK_MS)}`);
   }
 }
 
@@ -125,8 +141,9 @@ export async function recover(username, code, newPassword) {
   const uname = normalizeUsername(username);
   const acc = (await (await db()).getAll('accounts')).find((a) => a.username === uname);
   if (!acc) throw new Error('Usuario o código incorrectos');
+  await releaseExpiredLock(acc);
   const wait = lockRemainingMs(acc);
-  if (wait > 0) throw new Error(`Demasiados intentos. Esperá ${Math.ceil(wait / 1000)} s.`);
+  if (wait > 0) throw new Error(lockMessage(wait));
   const issues = C.passwordIssues(newPassword, uname);
   if (issues.length) throw new Error(issues.join('. '));
   let dek;
@@ -192,15 +209,26 @@ export async function deleteAccountRecord(accountId) {
 }
 
 /**
- * Nivel de Colaborador: 0 = Comprador, 1 = Colaborador nivel 1 (tickets y góndola, por consentimiento propio),
+ * Nivel de Colaborador: 0 = Comprador, 1 = Colaborador nivel 1 (aportes por voz, cartel y ticket, por consentimiento propio),
  * 2 = Colaborador nivel 2 (además carga comercios, productos y precios; lo otorga el Administrador).
  */
-export async function setCollab(accountId, level) {
+export async function setCollab(accountId, level, by = null) {
   const acc = await getAccount(accountId);
   acc.collab = Math.max(0, Math.min(2, Number(level) || 0));
   acc.collabSince = acc.collab ? acc.collabSince || Date.now() : null;
+  acc.collabBy = by; // CU-10 paso 4: autor y fecha del cambio de nivel
+  acc.collabAt = Date.now();
   await saveAccount(acc);
   return acc.collab;
+}
+
+/** Puntos de la cuenta en la plataforma (RF-20); delta negativo al moderar un aporte (RF-21). */
+export async function addAccountPoints(accountId, delta) {
+  const acc = await getAccount(accountId);
+  if (!acc) return 0;
+  acc.points = Math.max(0, (acc.points || 0) + delta);
+  await saveAccount(acc);
+  return acc.points;
 }
 
 export async function setRole(accountId, role) {
@@ -320,6 +348,9 @@ export async function importAccountEnvelope(env, password) {
     failed: 0,
     lockUntil: 0,
     lastLogin: Date.now(),
+    collab: 0,
+    points: 0,
+    pseudoId: crypto.randomUUID().replace(/-/g, '').slice(0, 16), // A-1.2: identificador seudónimo en la plataforma
   };
   await saveAccount(acc);
   return { account: publicAccount(acc), key: dek };

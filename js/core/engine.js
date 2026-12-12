@@ -3,6 +3,7 @@
 import * as Cat from '../data/catalog.js';
 import * as PR from './promos.js';
 import { distanceKm } from './geo.js';
+import { exclusionFilter } from './exclusions.js';
 
 export const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 export const DAYS_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -28,7 +29,8 @@ export function volumeCost(unit, qty, product, promos, day, ctx = {}) {
 
 /** Mejor línea de un ítem en una sucursal (si no hay marca fija, la equivalente más barata). */
 export function lineFor(storeId, item, ctx, day) {
-  const candidates = item.productId ? [Cat.product(item.productId)].filter(Boolean) : Cat.productsByGeneric(item.generic);
+  // «cualquier marca»: la equivalente más barata, sin las marcas ni productos excluidos en el perfil
+  const candidates = item.productId ? [Cat.product(item.productId)].filter(Boolean) : Cat.productsByGeneric(item.generic).filter((p) => !ctx.productExcluded?.(p));
   const promos = ctx.promosByStore.get(storeId) || [];
   let best = null;
   for (const p of [...candidates].sort((a, b) => byId(a.id, b.id))) {
@@ -64,15 +66,14 @@ export function basketForStore(storeId, items, day, ctx) {
 
 /** Prepara el contexto: sucursales en radio sin las excluidas, precios, faltantes y promociones. */
 export async function buildContext({ point, radiusKm, excluded = [], usePayments, payments = [], memberships = [], tickets = [] }) {
-  const exChains = new Set(excluded.filter((e) => e.kind === 'chain').map((e) => e.id));
-  const exStores = new Set(excluded.filter((e) => e.kind === 'store').map((e) => e.id));
+  const ex = exclusionFilter(excluded);
   const stores = Cat.stores()
     .map((s) => ({ ...s, dist: distanceKm(point, s) }))
-    .filter((s) => s.dist <= radiusKm && !exChains.has(s.chainId) && !exStores.has(s.id))
+    .filter((s) => s.dist <= radiusKm && !ex.storeExcluded(s))
     .sort((a, b) => a.dist - b.dist || byId(a.id, b.id));
   const { prices, outOfStock } = await Cat.currentForStores(stores.map((s) => s.id));
   const promosByStore = new Map(stores.map((s) => [s.id, Cat.promosForStore(s.id)]));
-  return { point, radiusKm, stores, prices, outOfStock, promosByStore, usePayments, payments, issuers: new Set(payments.map((p) => p.issuer)), memberships: new Set(memberships), tickets, chainOf: (id) => Cat.store(id)?.chainId };
+  return { point, radiusKm, stores, prices, outOfStock, promosByStore, productExcluded: ex.productExcluded, usePayments, payments, issuers: new Set(payments.map((p) => p.issuer)), memberships: new Set(memberships), tickets, chainOf: (id) => Cat.store(id)?.chainId };
 }
 
 // ---------------- Reparto de la compra (CU-03 A-2) ----------------
@@ -299,7 +300,7 @@ export function proposeBrandChanges({ items, ctx, reference, mode, pct = 10, tol
     baseTotal += cur.net;
     const curProd = Cat.product(cur.productId);
     const alts = Cat.productsByGeneric(curProd.generic)
-      .filter((p) => p.id !== curProd.id)
+      .filter((p) => p.id !== curProd.id && !ctx.productExcluded?.(p)) // sin marcas excluidas (RF-09)
       .sort((a, b) => byId(a.id, b.id))
       .map((p) => ({ p, line: productCost(storeId, p.id, it.qty, ctx, day) }))
       .filter((a) => a.line && a.line.net < cur.net);

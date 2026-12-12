@@ -1,4 +1,4 @@
-// CU-12 Consultar Promociones: calendario de promociones de medios de pago (cadena × día) y promociones de los comercios,
+// CU-07 Consultar Promociones: calendario de promociones de medios de pago (cadena × día) y promociones de los comercios,
 // con todos sus datos y, para cada una, si el Comprador puede usarla según su perfil (medios de pago y programas de socios).
 import { HELP } from '../ui/help.js';
 import { h, icon, clear } from '../ui/dom.js';
@@ -17,7 +17,7 @@ export async function render({ query }) {
   const st = { cls: query.get('t') === 'comercio' ? 'store' : 'payment', chainId: '', day: '', text: '', onlyMine: false };
   const chainName = (p) => (p.storeId ? Cat.store(p.storeId)?.name || 'Sucursal' : Cat.chains().find((c) => c.id === p.chainId)?.name || p.chainId);
   const chainOfPromo = (p) => p.chainId || Cat.store(p.storeId)?.chainId;
-  // Paso 4: ¿puede usarla el Comprador? (motivo si no)
+  // Paso 4 (reglas R1 y R5): ¿puede usarla el Comprador? (motivo si no)
   const usable = (p) => {
     if (p.membership && !ctx.memberships.has(p.membership)) return `requiere ser socio (${p.membership})`;
     if (PR.isPayment(p) && !PR.matchingMedium(p, ctx.payments)) return `no tenés ${p.issuer}${p.kind ? ` (${PR.KINDS[p.kind].toLowerCase()}${p.network ? ` ${p.network}` : ''})` : ''} en tu perfil`;
@@ -35,7 +35,7 @@ export async function render({ query }) {
   ], st.cls, (v) => ((st.cls = v), draw()));
 
   function draw() {
-    // Pasos 3 a 5
+    // Pasos 4 y 5 (A-1: al cambiar la clase o los filtros vuelve al paso 3)
     const today = dayKey();
     const all = Cat.promos()
       .map(PR.normalize)
@@ -47,7 +47,7 @@ export async function render({ query }) {
       .filter((p) => !st.onlyMine || !usable(p));
     clear(out);
     if (!all.length) {
-      out.append(empty('search', 'No hay promociones que coincidan', 'Probá con otros filtros.'), steps('CU-12 · E-1'));
+      out.append(empty('search', 'No hay promociones que coincidan', 'Probá con otros filtros.'), steps('CU-07 · E-1'));
       return;
     }
     if (st.cls === 'payment') out.append(calendar(all));
@@ -71,7 +71,7 @@ export async function render({ query }) {
           )
         )
       );
-    out.append(steps('CU-12 · pasos 1–5 · A-1 · A-2 · E-1'));
+    out.append(steps('CU-07 · pasos 1–5 · A-1 · E-1'));
   }
 
   /** Calendario cadena × día de las promociones de medios de pago (como una grilla de tarifas). */
@@ -109,7 +109,7 @@ export async function render({ query }) {
     'div',
     { class: 'page' },
     pageHeader('Promociones', { subtitle: 'De medios de pago y de los comercios, con días, topes y condiciones', help: HELP.promos }),
-    card(clsSeg, h('div', { class: 'grid3' }, field('Cadena', chainSel), field('Día', daySel), field('Buscar', text)), mine, h('p', { class: 'small' }, '¿Te falta un medio de pago o un programa de socios? ', h('a', { href: '#/perfil' }, 'Cargalo en tu perfil'), '.')),
+    card(clsSeg, h('div', { class: 'grid3' }, field('Cadena', chainSel), field('Día', daySel), field('Buscar', text)), mine),
     out
   );
 }

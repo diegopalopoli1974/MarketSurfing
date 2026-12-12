@@ -13,7 +13,7 @@ export const KINDS = { credito: 'Tarjeta de crédito', debito: 'Tarjeta de débi
 export const NETWORKS = ['Visa', 'Mastercard', 'American Express', 'Cabal'];
 export const CAP_PERIODS = { compra: 'por compra', semana: 'por semana', mes: 'por mes' };
 export const MODES = { caja: 'descuento en caja', reintegro: 'reintegro posterior' };
-export const SOURCES = { demo: 'fuente de demostración', sepa: 'Precios Claros', gondola: 'reporte en góndola', ticket: 'ticket de compra', manual: 'carga manual' };
+export const SOURCES = { demo: 'fuente de demostración', sepa: 'Precios Claros', chain: 'catálogo de cadena', gondola: 'aporte en sucursal', 'gondola-sim': 'aporte en sucursal (simulado)', ticket: 'ticket de compra', manual: 'carga manual' };
 
 const money = (n) => `$ ${Math.round(n).toLocaleString('es-AR')}`;
 const ddmm = (k) => (k ? k.split('-').reverse().slice(0, 2).join('/') : '');

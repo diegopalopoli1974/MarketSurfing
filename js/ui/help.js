@@ -4,67 +4,57 @@ export const HELP = {
   home: {
     title: 'Inicio',
     text: 'Es el punto de partida. Desde acá buscás la mejor compra para una lista, consultás los precios de un producto y accedés a cada función.',
-    tips: ['«Buscar la mejor ola» calcula en qué comercio y qué día conviene comprar una lista.', '«Precios por producto» muestra qué comercios tienen un producto y a cuánto.', '«Promociones» muestra el calendario de descuentos de bancos y billeteras y las ofertas de los comercios.', 'El menú «Más» (abajo a la derecha, o a la izquierda en la notebook) tiene el perfil, las funciones de Colaborador y la seguridad.'],
+    tips: ['«Buscar la mejor ola» calcula en qué comercio, qué día y con qué medio de pago conviene comprar una lista.', '«Precios por producto» muestra qué comercios tienen un producto y a cuánto.', '«Promociones» muestra el calendario de descuentos de bancos y billeteras y las ofertas de los comercios.', 'El menú «Más» tiene el perfil, «Aportar datos» (Colaboradores), la administración y la seguridad de la cuenta.'],
   },
   lists: {
     title: 'Mis listas (CU-01)',
-    text: 'Guardá los productos que comprás habitualmente con su cantidad. Cada vez que guardás (por un cambio de nombre, de productos, de cantidades o de marcas) se crea una nueva versión; en «Historial de versiones» podés restaurar una anterior, lo que también crea una versión nueva.',
-    tips: ['El selector de marca de cada producto permite elegir otra marca equivalente o «Cualquier marca», que amplía la búsqueda: en cada comercio se toma la más barata.', 'Debajo de cada producto se ve en cuántos comercios tiene precio registrado; tocalo para ver dónde hay y a cuánto.', 'Mientras editás, la barra amarilla «Cambios sin guardar» te avisa que todavía no guardaste. Si intentás salir, la app te pregunta si querés guardar, descartar o seguir editando.', 'Eliminar una lista no borra sus versiones.'],
+    text: 'Guardá los productos que comprás habitualmente con su cantidad. Cada guardado crea una versión con fecha y motivo (creación, edición, cambio de marca o restauración); desde el historial podés restaurar una versión anterior como versión nueva.',
+    tips: ['El selector de marca de cada producto muestra las marcas equivalentes con precio registrado (sin las que excluiste en tu perfil) y «Cualquier marca»: en cada comercio se toma la equivalente más barata.', 'Debajo de cada producto se ve en cuántos comercios tiene precio registrado; tocalo para ver dónde hay y a cuánto.', 'Mientras editás, la barra «Cambios sin guardar» te avisa; si intentás salir, la app ofrece guardar, descartar o seguir editando.', 'Eliminar una lista conserva su historial de versiones.'],
   },
   prices: {
     title: 'Precios por producto (CU-02)',
-    text: 'Elegí un producto (una marca o «cualquier marca») y mirá todos los comercios que tienen precio registrado, ordenados del más barato al más caro, con su promoción, la fecha y la fuente del precio. Podés limitarlo a un radio alrededor de una ubicación o ver todos los comercios.',
-    tips: ['El precio es el de lista; si hay una promoción que aplica hoy a una unidad (según tus programas de socios), se muestra el precio por unidad de hoy; debajo se listan todas las promociones vigentes del comercio para ese producto con su fuente.', 'Fuente «✓ ticket»: precio pagado en una compra real; «góndola»: reportado por un Colaborador en el local.', '«!» indica que un Colaborador reportó el producto sin stock en los últimos días.'],
+    text: 'Elegí un producto (una marca o «cualquier marca») y mirá los comercios con precio registrado, ordenados del más barato al más caro según el precio de hoy de una unidad con la mejor promoción que te aplica. Podés buscar en un radio (por GPS o dirección) o en todos los comercios.',
+    tips: ['Se muestran el precio de lista y el de hoy, las promociones que alcanzan al producto, la fecha y la fuente del precio.', 'Fuente «✓ ticket»: precio pagado en una compra real; «aporte en sucursal»: aportado por un Colaborador desde el local.', '«!» indica un faltante reportado en los últimos días.', 'No se muestran los comercios ni las marcas que excluiste en tu perfil.'],
   },
   search: {
     title: 'Buscar la mejor compra (CU-03)',
-    text: 'Calcula, para la lista elegida, cuánto pagarías en cada comercio del radio y cada día, aplicando las promociones de los comercios (cantidad mínima, máximo de unidades, días, socios) y las de tus medios de pago (tipo, red, compra mínima y tope). Podés verlo en el mapa y en una lista, o en la tabla comercio × día (como las tarifas de pasajes).',
-    tips: ['Mapa: muestra calles y barrios; verde es más barato y rojo más caro; el número es el puesto y al lado figura el nombre del comercio. Un «!» significa que a ese comercio le faltan productos y su total no se compara.', 'Cada resultado indica las promociones aplicadas y el descuento del medio de pago; en el detalle se ve producto por producto qué promoción se aplicó y por qué no se aplicaron las demás (día, cantidad mínima, socio, compra mínima, tope agotado o medio que no tenés).', '«Repartir la compra»: elegís el máximo de comercios, la distancia máxima a recorrer y el costo por km; opcionalmente también se reparte en distintos días. Se minimiza total + km del recorrido × costo por km (hay un ejemplo en «¿Cómo se pondera el traslado?»). Si ningún reparto entra en la distancia máxima, se muestra la mejor compra en un solo comercio.', 'Desde el detalle podés «Ahorrar más cambiando marcas» (CU-04) y «Confirmar opción» para ver cómo llegar.'],
+    text: 'Calcula, para la lista elegida, cuánto pagarías en cada comercio del radio aplicando las promociones de los comercios y la mejor de tus medios de pago. Evaluá un día (hoy u otro), tus días o toda la semana.',
+    tips: ['Un día: mapa de verde (más barato) a rojo (más caro) y listado de comercios ordenado por ahorro.', 'Varios días: comparación por días con la mejor combinación resaltada; en pantallas grandes es una tabla comercio × día y en el celular, pestañas por día.', 'Un «!» significa que a ese comercio le falta un producto y su total no se compara; podés recalcular sin los faltantes.', '«Repartir la compra»: hasta 3 comercios, distancia máxima y costo por km; se minimiza total + km del recorrido × costo por km.', 'Desde el detalle podés «Ahorrar más cambiando marcas» (CU-04) y confirmar la opción para ver cómo llegar.'],
   },
   profile: {
-    title: 'Mi perfil de compra (CU-05)',
-    text: 'Todo es opcional y privado (queda cifrado en este dispositivo). Sirve para que las búsquedas se ajusten a vos.',
-    tips: ['Medios de pago: emisor, tipo (crédito, débito, billetera o efectivo) y red (Visa, Mastercard…), nunca números. Se usan para aplicar los descuentos de bancos y billeteras que exigen ese tipo o red.', 'Programas de socios: los programas de fidelidad de los que sos socio; habilitan las promociones «sólo socios».', 'Disponibilidad: días para comprar (opción «Mis días» en la búsqueda), recibir y colaborar.', 'Comercios: excluí cadenas o sucursales que no querés en los resultados.', 'Gamas: calificá marcas como Excelencia, Superior, Clásica o Esencial para el «modo experto».'],
+    title: 'Mi perfil (CU-05)',
+    text: 'Secciones opcionales y privadas (cifradas en este dispositivo) que afinan las búsquedas. Elegí una sección, hacé tus cambios y guardala.',
+    tips: ['Medios de pago y programas de socios: emisor, tipo y red, nunca números.', 'Disponibilidad: días y franjas para comprar («Mis días» en la búsqueda) y, si colaborás, para relevar comercios.', 'Exclusiones: cadenas, sucursales, marcas completas, productos de una marca en una categoría o productos puntuales, con un motivo opcional y un resumen agrupado por tipo.', 'Gamas: Excelencia, Superior, Clásica o Esencial, para el «modo experto».', 'Colaboración: asumí el nivel 1 para aportar datos o dejá de colaborar.'],
   },
-  gondola: {
-    title: 'Reportar en góndola (CU-06)',
-    text: 'Para Colaboradores. Estando dentro de la sucursal (a menos de 50 m, validado por GPS), contá por voz o texto el precio, la promoción o un faltante. La app lo interpreta y lo registra.',
-    tips: ['Ejemplo: «La leche La Serenísima de 1 litro está a 1890, 2x1».', 'Si la interpretación no es segura, se abre un formulario para completar.', 'Si el precio está muy lejos del habitual, se te pide confirmarlo (posible error de tipeo); si lo confirmás se registra sin puntos.', 'Las promociones que reportás se aplican en las búsquedas durante 7 días. Las diferencias con lo publicado y los faltantes de productos en oferta bajan la reputación del comercio, que se ve en los resultados.'],
-  },
-  ticket: {
-    title: 'Cargar ticket (CU-07)',
-    text: 'Para Colaboradores. Cargá el ticket de una compra real: sus precios quedan como «verificados». Se controla que los ítems menos los descuentos coincidan con el total, que no tenga más de 30 días y que no esté repetido.',
-    tips: ['Por cada línea podés indicar la promoción aplicada y su descuento, y para el ticket el medio de pago y su descuento o reintegro: así se arma tu reporte «Mis compras».', 'Cada línea tiene que asociarse a un producto del catálogo o descartarse.', 'Suma 2 puntos por línea, con un máximo de 30 por ticket y 3 tickets por día.'],
+  aportar: {
+    title: 'Aportar datos (CU-06)',
+    text: 'Para Colaboradores. Elegí la sucursal y el canal: voz o texto, foto de cartel, ticket de compra o carga manual (nivel 2 y Administrador). La app arma un borrador que revisás y confirmás antes de registrarlo.',
+    tips: ['Voz, texto y cartel requieren estar dentro de la geocerca de 150 m de la sucursal (ubicación del dispositivo, asistida por Wi-Fi; no se guarda). El ticket no la requiere.', 'Podés aportar varios productos, promociones de bancos o billeteras (días, %, tope y vigencia) y problemas de la sucursal en un mismo aporte.', 'Los precios fuera del rango plausible (40 % a 250 % del de referencia) se confirman o corrigen; si los confirmás, el aporte no suma puntos.', 'Las promociones toman la vigencia informada o valen 7 días. Las diferencias con lo publicado y los faltantes en oferta afectan la reputación del comercio.', 'El ticket valida CUIT, coherencia, antigüedad (30 días) y duplicados, y queda en tu historial personal.'],
   },
   promos: {
-    title: 'Promociones (CU-12)',
-    text: 'Todas las promociones vigentes, con su detalle completo: las de medios de pago (emisor, tipo y red de la tarjeta, %, días, tope y su período, compra mínima, modalidad) y las de los comercios (producto o categoría, mecánica, cantidad mínima, máximo de unidades, días, vigencia, si requiere ser socio y otras condiciones).',
-    tips: ['El calendario cadena × día muestra qué banco o billetera conviene cada día en cada cadena; en negrita, las que podés usar.', 'Cada promoción indica si la podés usar con tu perfil y, si no, por qué (por ejemplo, «requiere ser socio» o «no tenés ese medio»).', 'En la búsqueda (CU-03) se aplican automáticamente las que corresponden y se explica por qué no se aplicaron las demás.'],
-  },
-  promoadmin: {
-    title: 'Gestionar promociones (CU-13)',
-    text: 'Para Colaboradores nivel 2 y el Administrador. Alta, modificación y baja de promociones del comercio y de medios de pago, con todos sus datos. La vista previa muestra el texto con el que la verán los usuarios.',
-    tips: ['Del comercio: elegí a qué aplica (un producto, cualquier marca de un producto, una categoría o toda la tienda), la mecánica (NxM, 2da unidad, %, precio especial), la cantidad mínima y el máximo de unidades.', 'De medio de pago: emisor, tipo y red, %, tope y su período (por compra, semana o mes), compra mínima y si es descuento en caja o reintegro.', 'Comunes: alcance (cadena o sucursal), días, vigencia, programa de socios requerido y otras condiciones.', 'También podés agregar una promoción justo después de cargar un precio (CU-10).'],
-  },
-  sync: {
-    title: 'Sincronizar precios (CU-08)',
-    text: 'Sólo para el Administrador. Actualiza los precios desde la fuente de demostración (automática una vez por día) o importando el archivo oficial de Precios Claros (SEPA).',
-    tips: ['La importación SEPA toma sólo las sucursales dentro del radio elegido.', 'Si una fuente falla, sus datos quedan en cuarentena y no se tocan los precios vigentes.'],
+    title: 'Promociones (CU-07)',
+    text: 'Las promociones vigentes con su detalle completo: las de medios de pago (emisor, tipo y red, %, días, tope y su período, compra mínima, modalidad) y las de los comercios (producto o categoría, mecánica, cantidad mínima, máximo de unidades, días, vigencia, socios y condiciones).',
+    tips: ['El calendario cadena × día muestra qué banco o billetera conviene cada día en cada cadena; resaltadas, las que podés usar.', 'Cada promoción indica si la podés usar con tu perfil y, si no, por qué.', 'En la búsqueda (CU-03) se aplican automáticamente las que corresponden.'],
   },
   reports: {
-    title: 'Reportes (CU-09)',
-    text: 'Información agregada y anónima de la zona elegida, y tus propias estadísticas de compra.',
-    tips: ['Por marca: índice = precio promedio del mes ÷ precio promedio del mes base × 100 (mes base = primer mes con datos). Ranking de menor suba para premiar a la marca más estable.', 'Por rubro: promedio simple de las variaciones de los productos de cada categoría.', 'Mapa: promociones por sucursal y si sus precios están por encima o por debajo de la mediana de la zona.', 'Mis compras: gasto, promociones aprovechadas y beneficio de cada medio de pago, según los tickets que cargaste.'],
+    title: 'Reportes (CU-08)',
+    text: 'Índices de precios e indicadores agregados y anónimos de la zona elegida, y tus propias estadísticas de compra.',
+    tips: ['Por marca: índice = precio promedio del mes ÷ precio promedio del mes base × 100. Ranking de menor suba.', 'Sucursal o cadena: costo de la canasta (general o una de tus listas) del mes ÷ costo del mes base × 100.', 'Indicadores de la zona: variación de precios por rubro y mapa de promociones y precios diferenciados.', 'Mis compras: gasto, promociones aprovechadas y beneficio de cada medio de pago, según tus tickets.'],
   },
-  catalog: {
-    title: 'Cargar comercios, productos y precios (CU-10)',
-    text: 'Para Colaboradores nivel 2 y el Administrador. Permite cargar un precio a mano; si el comercio o el producto no existen, los das de alta en el mismo momento con «Nuevo comercio» o «Nuevo producto» y seguís con el precio.',
-    tips: ['Comercios: ubicalos por dirección (ej.: «Bouchard 2855, Caseros») o con tu GPS estando en el local.', 'Productos: para que sean comparables entre marcas, asocialos a un «producto genérico» existente (misma categoría, presentación y unidad) o creá uno nuevo.', 'Precios: quedan como nueva versión con fecha; el anterior se conserva en el historial. Después de guardar podés agregarle una promoción (abre CU-13 con el comercio y el producto ya elegidos).', 'En «Mis cargas» podés revisar y eliminar lo que cargaste (el Administrador ve todas).'],
+  sync: {
+    title: 'Sincronizar fuentes (CU-09)',
+    text: 'Sólo para el Administrador. El Planificador de tareas sincroniza una vez por día; acá podés ejecutarla en forma manual por fuente: la de demostración o el archivo oficial de Precios Claros (SEPA).',
+    tips: ['Cada fuente se procesa por separado: si no responde se reintenta con espera creciente y, si sigue sin responder, queda desactualizada.', 'Un lote corrupto o con cambio de esquema queda en cuarentena sin modificar los datos vigentes.', 'Los precios nuevos se agregan como versiones; nunca se sobrescriben los anteriores.'],
+  },
+  admin: {
+    title: 'Administración (CU-10)',
+    text: 'Sólo para el Administrador. «Cuentas y niveles» asigna el nivel de colaboración de cada cuenta; «Aportes» permite consultar los aportes recientes y los dudosos y dar de baja los erróneos.',
+    tips: ['El nivel 1 también lo obtiene cada usuario por consentimiento en su perfil; el nivel 2 sólo lo asigna el Administrador.', 'Dudosos: precios fuera de rango confirmados, aportes contradichos por otros usuarios dentro de 48 h e incidencias sin corroborar.', 'Al dar de baja un aporte deja de usarse en las búsquedas, se descuentan sus puntos y su registro se conserva en el histórico.'],
   },
   settings: {
     title: 'Seguridad y cuenta',
-    text: 'Contraseña, ingreso con huella, código de recuperación, preferencias de pantalla, copia de seguridad cifrada y eliminación de la cuenta.',
-    tips: ['Si olvidás la contraseña, sólo el código de recuperación permite recuperar los datos.', 'El Administrador asigna el nivel de Colaborador de cada cuenta del dispositivo (CU-11).'],
+    text: 'Contraseña, ingreso con biometría, código de recuperación, preferencias de pantalla, copia de seguridad cifrada y eliminación de la cuenta.',
+    tips: ['Si olvidás la contraseña, sólo el código de recuperación permite recuperar los datos.', 'Tras cinco intentos fallidos seguidos, el ingreso se bloquea 15 minutos.'],
   },
 };
 
